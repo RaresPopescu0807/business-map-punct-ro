@@ -41,6 +41,7 @@ func NewRouter(ctx context.Context, pool *pgxpool.Pool) http.Handler {
 	filterHandler := handlers.NewFilterHandler(pool)
 	exportHandler := handlers.NewExportHandler(pool)
 	pointHandler := handlers.NewPointHandler(pool)
+	companyHandler := handlers.NewCompanyHandler(pool)
 	searchHandler := handlers.NewSearchHandler(pool)
 
 	r.Get("/health", handlers.HealthCheckHandler)
@@ -52,6 +53,7 @@ func NewRouter(ctx context.Context, pool *pgxpool.Pool) http.Handler {
 		r.Get("/filter", filterHandler.ServeHTTP)
 		r.Get("/export", exportHandler.ServeHTTP)
 		r.Get("/point", pointHandler.ServeHTTP)
+		r.Get("/company", companyHandler.ServeHTTP)
 		r.Get("/search", searchHandler.ServeHTTP)
 	})
 

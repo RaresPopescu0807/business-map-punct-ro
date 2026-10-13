@@ -1,4 +1,4 @@
-.PHONY: all build build-go build-web run-server run-pipeline dev-web clean
+.PHONY: all build build-go build-web run-server dev-web pipeline-boundaries pipeline-geocode pipeline-snapshot pipeline-ingest pipeline-all clean
 
 all: build
 
@@ -8,8 +8,8 @@ build: build-go build-web
 # Build Go binaries
 build-go:
 	@mkdir -p bin
-	go build -o bin/pipeline cmd/pipeline/main.go
-	go build -o bin/server cmd/server/main.go
+	cd backend && go build -o ../bin/pipeline ./cmd/pipeline
+	cd backend && go build -o ../bin/server ./cmd/server
 	@echo "✅ Built bin/pipeline and bin/server"
 
 # Build React production bundle
@@ -25,13 +25,21 @@ run-server: build-go
 dev-web:
 	npm --prefix web run dev
 
-# Run data ingestion pipeline into Supabase
-run-pipeline: build-go
-	./bin/pipeline
+# Pipeline Commands
+pipeline-boundaries: build-go
+	./bin/pipeline -action=boundaries
 
-# Run pipeline in dry-run mode (test without writing to DB)
-run-pipeline-dry: build-go
-	./bin/pipeline --dry-run --limit 50000
+pipeline-geocode: build-go
+	./bin/pipeline -action=geocode
+
+pipeline-snapshot: build-go
+	./bin/pipeline -action=snapshot
+
+pipeline-ingest: build-go
+	./bin/pipeline -action=ingest
+
+pipeline-all: build-go
+	./bin/pipeline -action=all
 
 clean:
 	rm -rf bin web/dist

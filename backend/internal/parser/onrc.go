@@ -16,6 +16,8 @@ import (
 type ONRCStreamOptions struct {
 	// If true, only imports companies found in 2025 financials + active PFAs/IIs
 	FilterActiveOnly bool
+	// If true, strictly imports only companies with 2025 financial statements (ANAF balance sheets)
+	FinancialsOnly bool
 }
 
 // StreamONRC reads od_firme.csv line by line and passes processed Company structs to callback
@@ -88,10 +90,14 @@ func StreamONRC(
 		fin, hasFinancials := financials[cui]
 
 		// Filtering logic:
-		// Keep if:
-		// 1. Has financial statements in 2025
-		// 2. OR is a PFA / II / IF (Persoană Fizică Autorizată, Întreprindere Individuală, Întreprindere Familială)
-		if opts.FilterActiveOnly {
+		if opts.FinancialsOnly {
+			if !hasFinancials {
+				if err == io.EOF {
+					break
+				}
+				continue
+			}
+		} else if opts.FilterActiveOnly {
 			isIndependent := formaJuridica == "PFA" || formaJuridica == "II" || formaJuridica == "IF" || formaJuridica == "PF"
 			if !hasFinancials && !isIndependent {
 				if err == io.EOF {
@@ -106,11 +112,14 @@ func StreamONRC(
 		denumire := strings.TrimSpace(parts[0])
 		nrRegCom := strings.TrimSpace(parts[2])
 		dataInmatriculareStr := strings.TrimSpace(parts[3])
-		euid := strings.TrimSpace(parts[4])
+		_ = parts[4] // euid dropped
 
 		var dataInmatriculare *time.Time
-		if t, err := time.Parse("02/01/2006", dataInmatriculareStr); err == nil {
-			dataInmatriculare = &t
+		if dataInmatriculareStr != "" {
+			datePart := strings.Split(dataInmatriculareStr, " ")[0]
+			if t, err := time.Parse("02/01/2006", datePart); err == nil {
+				dataInmatriculare = &t
+			}
 		}
 
 		judet := strings.TrimSpace(parts[7])
@@ -145,10 +154,8 @@ func StreamONRC(
 			CUI:               cui,
 			Denumire:          denumire,
 			NrRegCom:          nrRegCom,
-			EUID:              euid,
 			FormaJuridica:     formaJuridica,
 			DataInmatriculare: dataInmatriculare,
-			Stare:             "FUNCTIONARE",
 			AdresaCompleta:    adresaCompleta,
 			Judet:             judet,
 			Localitate:        localitate,
@@ -172,18 +179,11 @@ func StreamONRC(
 				comp.CaenCode = &code
 			}
 			comp.CifraAfaceri = fin.CifraAfaceri
-			comp.VenituriTotale = fin.VenituriTotale
-			comp.CheltuieliTotale = fin.CheltuieliTotale
 			comp.ProfitNet = fin.ProfitNet
 			comp.PierdereNeta = fin.PierdereNeta
 			comp.NumarSalariati = fin.NumarSalariati
-			comp.ActiveImobilizate = fin.ActiveImobilizate
-			comp.ActiveCirculante = fin.ActiveCirculante
-			comp.Stocuri = fin.Stocuri
-			comp.Creante = fin.Creante
-			comp.Datorii = fin.Datorii
-			comp.Capitaluri = fin.Capitaluri
 		}
+
 
 		if err := handler(comp); err != nil {
 			return totalRead, matchedCount, fmt.Errorf("handle company %d: %w", cui, err)
