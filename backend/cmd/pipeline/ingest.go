@@ -2,13 +2,9 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"log"
-	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/config"
@@ -18,27 +14,17 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/parser"
 )
 
-func main() {
-	limitFlag := flag.Int64("limit", 0, "Maximum number of companies to import (0 for unlimited)")
-	batchSizeFlag := flag.Int("batch-size", 2500, "Database batch size for pgx.CopyFrom")
-	dryRunFlag := flag.Bool("dry-run", false, "Simulate ingestion without writing to database")
-	allFlag := flag.Bool("all", false, "Import all ONRC records, including inactive/struck-off companies")
-	flag.Parse()
-
-	cfg := config.LoadConfig()
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-
+func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsOnly, all, dryRun bool, batchSize int) error {
 	fmt.Println("==================================================")
-	fmt.Println("🚀 Romanian Business Map - Data Ingestion Pipeline")
+	fmt.Println("🚀  PIPELINE STEP: INGEST ONRC & FINANCIALS")
 	fmt.Println("==================================================")
 	fmt.Printf("• Financials Directory: %s\n", cfg.FinancialsDir)
 	fmt.Printf("• ONRC File:           %s\n", cfg.ONRCPath)
 	fmt.Printf("• Localities File:      %s\n", cfg.LocalitatiPath)
-	fmt.Printf("• Dry Run Mode:         %v\n", *dryRunFlag)
-	if *limitFlag > 0 {
-		fmt.Printf("• Limit:                %d records\n", *limitFlag)
+	fmt.Printf("• Dry Run Mode:         %v\n", dryRun)
+	fmt.Printf("• Financials Only:      %v\n", financialsOnly)
+	if limit > 0 {
+		fmt.Printf("• Limit:                %d records\n", limit)
 	}
 	fmt.Println("--------------------------------------------------")
 
@@ -47,7 +33,7 @@ func main() {
 	t0 := time.Now()
 	geo, err := geocoder.NewLocalitatiGeocoder(cfg.LocalitatiPath)
 	if err != nil {
-		log.Fatalf("\n❌ Failed to load localities: %v", err)
+		return fmt.Errorf("load localities: %w", err)
 	}
 	fmt.Printf("Done in %v\n", time.Since(t0).Round(time.Millisecond))
 
@@ -56,21 +42,20 @@ func main() {
 	t0 = time.Now()
 	financials, err := parser.LoadFinancials(cfg.FinancialsDir)
 	if err != nil {
-		log.Fatalf("\n❌ Failed to load financials: %v", err)
+		return fmt.Errorf("load financials: %w", err)
 	}
 	fmt.Printf("Loaded %d companies with balance sheets in %v\n", len(financials), time.Since(t0).Round(time.Millisecond))
 
 	// Step 3: Database Loader Setup
 	var loader *db.CompanyLoader
-	if !*dryRunFlag {
-		if cfg.DatabaseURL == "" || cfg.DatabaseURL == "postgresql://postgres.gxmrkdgnnonbomjsrvmk:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:6543/postgres" {
-			log.Fatalf("❌ DATABASE_URL is not configured with a valid password. Set DATABASE_URL in .env or run with --dry-run")
+	if !dryRun {
+		if cfg.DatabaseURL == "" {
+			return fmt.Errorf("DATABASE_URL is not configured")
 		}
-
 		fmt.Print("🔌 Connecting to Supabase PostgreSQL... ")
-		loader, err = db.NewCompanyLoader(ctx, cfg.DatabaseURL, *batchSizeFlag)
+		loader, err = db.NewCompanyLoader(ctx, cfg.DatabaseURL, batchSize)
 		if err != nil {
-			log.Fatalf("\n❌ Database connection failed: %v", err)
+			return fmt.Errorf("connect DB: %w", err)
 		}
 		defer loader.Close()
 		fmt.Println("Connected!")
@@ -82,13 +67,11 @@ func main() {
 	lastReport := time.Now()
 
 	opts := parser.ONRCStreamOptions{
-		FilterActiveOnly: !*allFlag,
+		FilterActiveOnly: !all,
+		FinancialsOnly:   financialsOnly,
 	}
 
-	var processedCount int64
-	var geocodedCount int64
-	var financialCount int64
-	var pfaCount int64
+	var processedCount, geocodedCount, financialCount, pfaCount int64
 
 	handler := func(comp *models.Company) error {
 		select {
@@ -98,7 +81,6 @@ func main() {
 		}
 
 		processedCount++
-
 		if comp.Latitude != nil && comp.Longitude != nil {
 			geocodedCount++
 		}
@@ -119,28 +101,22 @@ func main() {
 			elapsed := time.Since(startTime).Seconds()
 			rate := float64(processedCount) / elapsed
 			fmt.Printf("   ⏳ Processed: %d | Financials: %d | PFAs: %d | Geocoded: %.1f%% (%.0f rec/s)\n",
-				processedCount,
-				financialCount,
-				pfaCount,
-				float64(geocodedCount)/float64(processedCount)*100,
-				rate,
-			)
+				processedCount, financialCount, pfaCount,
+				float64(geocodedCount)/float64(processedCount)*100, rate)
 			lastReport = time.Now()
 		}
 
-		if *limitFlag > 0 && processedCount >= *limitFlag {
+		if limit > 0 && processedCount >= limit {
 			return fmt.Errorf("LIMIT_REACHED")
 		}
-
 		return nil
 	}
 
 	totalRead, matched, err := parser.StreamONRC(cfg.ONRCPath, financials, geo, opts, handler)
 	if err != nil && !strings.Contains(err.Error(), "LIMIT_REACHED") {
-		log.Fatalf("\n❌ ONRC stream error: %v", err)
+		return fmt.Errorf("ONRC stream error: %w", err)
 	}
 
-	// Final flush
 	if loader != nil {
 		fmt.Print("💾 Flushing remaining records to database... ")
 		if err := loader.Flush(ctx); err != nil {
@@ -151,7 +127,7 @@ func main() {
 
 	totalDuration := time.Since(startTime)
 	fmt.Println("--------------------------------------------------")
-	fmt.Println("✅ Pipeline Execution Summary:")
+	fmt.Println("✅ Ingestion Pipeline Summary:")
 	fmt.Printf("• Total ONRC lines read:   %d\n", totalRead)
 	fmt.Printf("• Total companies imported: %d\n", matched)
 	fmt.Printf("• With 2025 Financials:    %d\n", financialCount)
@@ -161,8 +137,6 @@ func main() {
 		fmt.Printf("• Rows saved in Supabase:  %d\n", loader.TotalSaved())
 	}
 	fmt.Printf("• Total Time:              %v\n", totalDuration.Round(time.Millisecond))
-	if totalDuration.Seconds() > 0 {
-		fmt.Printf("• Average Speed:           %.0f records/second\n", float64(processedCount)/totalDuration.Seconds())
-	}
 	fmt.Println("==================================================")
+	return nil
 }

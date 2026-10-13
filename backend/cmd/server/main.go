@@ -48,9 +48,10 @@ func main() {
 	defer pool.Close()
 
 	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("❌ Database ping failed: %v", err)
+		log.Printf("⚠️ Database ping warning: %v (serving snapshot from disk cache)\n", err)
+	} else {
+		fmt.Println("✅ Supabase PostgreSQL connected successfully")
 	}
-	fmt.Println("✅ Supabase PostgreSQL connected successfully")
 
 	router := api.NewRouter(ctx, pool)
 

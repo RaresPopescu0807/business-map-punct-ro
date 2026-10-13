@@ -63,8 +63,8 @@ func (h *ExportHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			COALESCE(c.caen_code, ''), 
 			COALESCE(cn.name_ro, ''), 
 			c.cifra_afaceri, 
-			c.profit_net, 
-			c.pierdere_neta, 
+			GREATEST(c.rezultat_net, 0) AS profit_net, 
+			GREATEST(-c.rezultat_net, 0) AS pierdere_neta, 
 			c.numar_salariati
 		FROM public.companies c
 		LEFT JOIN public.caen_codes cn ON c.caen_code = cn.code

@@ -18,6 +18,20 @@ func NewFilterHandler(pool *pgxpool.Pool) *FilterHandler {
 	return &FilterHandler{pool: pool}
 }
 
+var countyCodeToName = map[string]string{
+	"AB": "Alba", "AR": "Arad", "AG": "Argeș", "BC": "Bacău", "BH": "Bihor",
+	"BN": "Bistrița-Năsăud", "BT": "Botoșani", "BV": "Brașov", "BR": "Brăila",
+	"BZ": "Buzău", "CS": "Caraș-Severin", "CL": "Călărași", "CJ": "Cluj",
+	"CT": "Constanța", "CV": "Covasna", "DB": "Dâmbovița", "DJ": "Dolj",
+	"GL": "Galați", "GR": "Giurgiu", "GJ": "Gorj", "HR": "Harghita",
+	"HD": "Hunedoara", "IL": "Ialomița", "IS": "Iași", "IF": "Ilfov",
+	"MM": "Maramureș", "MH": "Mehedinți", "MS": "Mureș", "NT": "Neamț",
+	"OT": "Olt", "PH": "Prahova", "SM": "Satu Mare", "SJ": "Sălaj",
+	"SB": "Sibiu", "SV": "Suceava", "TR": "Teleorman", "TM": "Timiș",
+	"TL": "Tulcea", "VS": "Vaslui", "VL": "Vâlcea", "VN": "Vrancea",
+	"B": "București",
+}
+
 func (h *FilterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 
@@ -27,7 +41,10 @@ func (h *FilterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Geographical filters
 	if judet := strings.TrimSpace(q.Get("judet")); judet != "" && judet != "ALL" {
-		conditions = append(conditions, fmt.Sprintf("c.judet = $%d", argIdx))
+		if mapped, ok := countyCodeToName[strings.ToUpper(judet)]; ok {
+			judet = mapped
+		}
+		conditions = append(conditions, fmt.Sprintf("(c.judet ILIKE $%d)", argIdx))
 		args = append(args, judet)
 		argIdx++
 	}
@@ -86,7 +103,7 @@ func (h *FilterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conditions = append(conditions, "c.has_financials = FALSE")
 	}
 
-	// Turnover range (cifra de afaceri)
+	// Turnover range
 	if minTurnoverStr := q.Get("min_turnover"); minTurnoverStr != "" {
 		if val, err := strconv.ParseInt(minTurnoverStr, 10, 64); err == nil && val > 0 {
 			conditions = append(conditions, fmt.Sprintf("c.cifra_afaceri >= $%d", argIdx))
@@ -120,10 +137,10 @@ func (h *FilterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Profit vs Loss
 	if q.Get("profit_only") == "true" {
-		conditions = append(conditions, "c.profit_net > 0")
+		conditions = append(conditions, "c.rezultat_net > 0")
 	}
 	if q.Get("loss_only") == "true" {
-		conditions = append(conditions, "c.pierdere_neta > 0")
+		conditions = append(conditions, "c.rezultat_net < 0")
 	}
 
 	// Build query

@@ -9,12 +9,32 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/gzip"
 )
+
+func getSnapshotCachePath() string {
+	if p := os.Getenv("SNAPSHOT_CACHE_PATH"); p != "" {
+		return p
+	}
+	candidates := []string{
+		"data/snapshot_cache.bin.gz",
+		"../data/snapshot_cache.bin.gz",
+		"../../data/snapshot_cache.bin.gz",
+		"../../../data/snapshot_cache.bin.gz",
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c
+		}
+	}
+	return "data/snapshot_cache.bin.gz"
+}
 
 type SnapshotManager struct {
 	pool        *pgxpool.Pool
@@ -27,9 +47,44 @@ type SnapshotManager struct {
 }
 
 func NewSnapshotManager(pool *pgxpool.Pool) *SnapshotManager {
-	return &SnapshotManager{
+	mgr := &SnapshotManager{
 		pool: pool,
 	}
+	mgr.LoadFromDiskCache()
+	return mgr
+}
+
+func (s *SnapshotManager) LoadFromDiskCache() bool {
+	cachePath := getSnapshotCachePath()
+	data, err := os.ReadFile(cachePath)
+	if err != nil || len(data) == 0 {
+		return false
+	}
+
+	hash := md5.Sum(data)
+	etag := fmt.Sprintf("\"%s\"", hex.EncodeToString(hash[:]))
+
+	totalPts := 0
+	metaPath := strings.TrimSuffix(cachePath, ".bin.gz") + ".meta.json"
+	if metaBytes, err := os.ReadFile(metaPath); err == nil {
+		var meta struct {
+			TotalPoints int `json:"total_points"`
+		}
+		if err := json.Unmarshal(metaBytes, &meta); err == nil {
+			totalPts = meta.TotalPoints
+		}
+	}
+
+	s.mu.Lock()
+	s.cachedGzip = data
+	s.etag = etag
+	s.totalPoints = totalPts
+	s.lastUpdated = time.Now()
+	s.mu.Unlock()
+
+	log.Printf("⚡ Loaded snapshot instantly from disk cache (%s, %.1f MB, %d points)\n",
+		cachePath, float64(len(data))/(1024*1024), totalPts)
+	return true
 }
 
 // BuildSnapshot fetches all coordinates from Supabase and prepares the cached gzipped buffer
@@ -54,14 +109,14 @@ func (s *SnapshotManager) BuildSnapshot(ctx context.Context) error {
 	query := `
 		SELECT 
 			cui, 
-			ROUND(longitude::numeric, 6)::float8, 
-			ROUND(latitude::numeric, 6)::float8, 
+			ROUND((longitude::numeric / 1000000.0), 6)::float8, 
+			ROUND((latitude::numeric / 1000000.0), 6)::float8, 
 			COALESCE(caen_code, ''), 
 			forma_juridica, 
 			cifra_afaceri, 
 			numar_salariati
 		FROM public.companies
-		WHERE longitude IS NOT NULL AND latitude IS NOT NULL
+		WHERE latitude != 0 AND longitude != 0
 	`
 
 	rows, err := s.pool.Query(ctx, query)
@@ -131,6 +186,12 @@ func (s *SnapshotManager) BuildSnapshot(ctx context.Context) error {
 	s.lastUpdated = time.Now()
 	s.mu.Unlock()
 
+	cachePath := getSnapshotCachePath()
+	_ = os.WriteFile(cachePath, compressedBytes, 0644)
+	metaPath := strings.TrimSuffix(cachePath, ".bin.gz") + ".meta.json"
+	metaBytes, _ := json.Marshal(map[string]int{"total_points": len(points)})
+	_ = os.WriteFile(metaPath, metaBytes, 0644)
+
 	log.Printf("✅ Snapshot ready: %d points, %d raw bytes -> %d compressed bytes (%.1f MB) in %v\n",
 		len(points),
 		len(rawJSON),
@@ -172,7 +233,7 @@ func (s *SnapshotManager) ServeSnapshotHandler(w http.ResponseWriter, r *http.Re
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Encoding", "gzip")
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "public, max-age=86400, stale-while-revalidate=3600")
+	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Total-Count", fmt.Sprintf("%d", count))
 	w.WriteHeader(http.StatusOK)
 
