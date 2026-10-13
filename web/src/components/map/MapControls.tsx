@@ -1,9 +1,13 @@
 import React from 'react';
 import { Plus, Minus, RotateCcw, Flame, CircleDot, Menu } from 'lucide-react';
 
+import type { MapTheme, LayerMode } from './MapContainer';
+
 interface MapControlsProps {
-  layerMode: 'points' | 'heatmap';
-  onLayerModeChange: (mode: 'points' | 'heatmap') => void;
+  layerMode: LayerMode;
+  onLayerModeChange: (mode: LayerMode) => void;
+  mapTheme: MapTheme;
+  onMapThemeChange: (theme: MapTheme) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetView: () => void;
@@ -14,6 +18,8 @@ interface MapControlsProps {
 export const MapControls: React.FC<MapControlsProps> = ({
   layerMode,
   onLayerModeChange,
+  mapTheme,
+  onMapThemeChange,
   onZoomIn,
   onZoomOut,
   onResetView,
@@ -38,8 +44,20 @@ export const MapControls: React.FC<MapControlsProps> = ({
         {/* Layer Mode Switcher */}
         <div className="flex bg-white/95 backdrop-blur-md p-1 rounded-xl shadow-lg border border-slate-200">
           <button
+            onClick={() => onLayerModeChange('hybrid')}
+            title="Vizualizare hibridă: puncte cu heatmap adaptiv la nivelul de zoom"
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+              layerMode === 'hybrid'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 text-blue-400" />
+            <span>Hibrid</span>
+          </button>
+          <button
             onClick={() => onLayerModeChange('points')}
-            title="Vizualizare puncte individuale"
+            title="Vizualizare doar puncte individuale"
             className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
               layerMode === 'points'
                 ? 'bg-slate-900 text-white shadow-xs'
@@ -49,17 +67,42 @@ export const MapControls: React.FC<MapControlsProps> = ({
             <CircleDot className="w-3.5 h-3.5" />
             <span>Puncte</span>
           </button>
+        </div>
+
+        {/* Basemap Style Switcher */}
+        <div className="flex bg-white/95 backdrop-blur-md p-1 rounded-xl shadow-lg border border-slate-200 text-[11px] font-semibold">
           <button
-            onClick={() => onLayerModeChange('heatmap')}
-            title="Hartă termică de densitate economică"
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
-              layerMode === 'heatmap'
+            onClick={() => onMapThemeChange('voyager')}
+            title="Hartă colorată detaliată (străzi, orașe, relief)"
+            className={`px-2.5 py-1 rounded-lg transition-all ${
+              mapTheme === 'voyager'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            Străzi
+          </button>
+          <button
+            onClick={() => onMapThemeChange('positron')}
+            title="Hartă luminoasă minimalistă"
+            className={`px-2.5 py-1 rounded-lg transition-all ${
+              mapTheme === 'positron'
                 ? 'bg-slate-900 text-white shadow-xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
             }`}
           >
-            <Flame className="w-3.5 h-3.5" />
-            <span>Densitate</span>
+            Luminos
+          </button>
+          <button
+            onClick={() => onMapThemeChange('dark')}
+            title="Hartă întunecată contrast ridicat"
+            className={`px-2.5 py-1 rounded-lg transition-all ${
+              mapTheme === 'dark'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+            }`}
+          >
+            Întunecat
           </button>
         </div>
 

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { MapContainer } from './components/map/MapContainer';
+import { MapContainer, type MapTheme, type LayerMode } from './components/map/MapContainer';
 import { MapControls } from './components/map/MapControls';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { SearchBar } from './components/search/SearchBar';
@@ -40,9 +40,11 @@ export const App: React.FC = () => {
   const [activeCuis, setActiveCuis] = useState<Set<number> | null>(null);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [selectedEmpRange, setSelectedEmpRange] = useState<string>('ALL');
-  const [layerMode, setLayerMode] = useState<'points' | 'heatmap'>('points');
+  const [layerMode, setLayerMode] = useState<LayerMode>('hybrid');
+  const [mapTheme, setMapTheme] = useState<MapTheme>('voyager');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
-  const [selectedCompany, setSelectedCompany] = useState<CompanyDetails | null>(null);
+  const [selectedCompanies, setSelectedCompanies] = useState<CompanyDetails[] | null>(null);
+  const [selectedCui, setSelectedCui] = useState<number | null>(null);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [filtering, setFiltering] = useState<boolean>(false);
 
@@ -51,7 +53,7 @@ export const App: React.FC = () => {
     async function loadSnapshot() {
       try {
         setLoadingInitial(true);
-        const res = await fetch('/api/v1/snapshot');
+        const res = await fetch('/api/v1/snapshot', { cache: 'no-cache' });
         if (res.ok) {
           const rawData: any[][] = await res.json();
           // Transform compact array [cui, lon, lat, caen, formaJuridica, turnover, employees]
@@ -171,25 +173,32 @@ export const App: React.FC = () => {
     };
   }, [points, activeCuis]);
 
-  // Map Click handler - fetch company details via Supabase RPC businesses_at_location
+  // Map Click handler - fetch all companies at this location directly from Supabase
   const handlePointClick = useCallback(async (lat: number, lon: number, cui: number) => {
     try {
       const { data, error } = await supabase.rpc('businesses_at_location', {
+        p_cui: cui,
         p_lat: lat,
         p_lon: lon,
-        p_radius_meters: 50,
       });
 
       if (!error && data && data.length > 0) {
-        const match = data.find((d: any) => d.cui === cui) || data[0];
-        setSelectedCompany(match);
+        let companiesList = data as CompanyDetails[];
+        if (activeCuis) {
+          const matching = companiesList.filter((c) => activeCuis.has(c.cui));
+          if (matching.length > 0) {
+            companiesList = matching;
+          }
+        }
+        setSelectedCompanies(companiesList);
+        setSelectedCui(null); // Map click: always start at index 0 (top company by turnover)
       }
     } catch (err) {
-      console.error('Error fetching point details:', err);
+      console.error('Error fetching point details from Supabase:', err);
     }
-  }, []);
+  }, [activeCuis]);
 
-  // Search selection handler
+  // Search selection handler - fetch company details directly from Supabase
   const handleSearchSelect = useCallback(async (cui: number) => {
     try {
       // Find point in loaded set for coordinates
@@ -198,31 +207,28 @@ export const App: React.FC = () => {
         setViewState({
           longitude: p.lon,
           latitude: p.lat,
-          zoom: 15,
+          zoom: 16,
           pitch: 0,
           bearing: 0,
         });
       }
 
-      // Query complete details
-      const { data, error } = await supabase
-        .from('companies')
-        .select(`
-          cui, denumire, forma_juridica, nr_reg_com, data_inmatriculare,
-          caen_code, adresa_completa, judet, localitate,
-          has_financials, cifra_afaceri, profit_net, pierdere_neta,
-          numar_salariati, an_financiar
-        `)
-        .eq('cui', cui)
-        .single();
+      // Query companies directly from Supabase
+      const { data, error } = await supabase.rpc('businesses_at_location', {
+        p_cui: cui,
+        p_lat: p ? p.lat : 0,
+        p_lon: p ? p.lon : 0,
+      });
 
-      if (!error && data) {
-        setSelectedCompany(data as CompanyDetails);
+      if (!error && data && data.length > 0) {
+        setSelectedCompanies(data as CompanyDetails[]);
+        setSelectedCui(cui);
       }
     } catch (err) {
-      console.error('Search select error:', err);
+      console.error('Search select error from Supabase:', err);
     }
   }, [points]);
+
 
   // County select & fly-to
   const handleCountySelect = useCallback((county: CountyInfo | null) => {
@@ -262,6 +268,7 @@ export const App: React.FC = () => {
         points={points}
         activeCuis={activeCuis}
         layerMode={layerMode}
+        mapTheme={mapTheme}
         onPointClick={handlePointClick}
       />
 
@@ -274,6 +281,8 @@ export const App: React.FC = () => {
       <MapControls
         layerMode={layerMode}
         onLayerModeChange={setLayerMode}
+        mapTheme={mapTheme}
+        onMapThemeChange={setMapTheme}
         onZoomIn={() => setViewState((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 1, 18) }))}
         onZoomOut={() => setViewState((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 1, 4) }))}
         onResetView={() => setViewState(INITIAL_VIEW_STATE)}
@@ -309,7 +318,14 @@ export const App: React.FC = () => {
       />
 
       {/* Detail Modal */}
-      <CompanyModal company={selectedCompany} onClose={() => setSelectedCompany(null)} />
+      <CompanyModal 
+        companies={selectedCompanies} 
+        selectedCui={selectedCui} 
+        onClose={() => { 
+          setSelectedCompanies(null); 
+          setSelectedCui(null); 
+        }} 
+      />
 
       {/* Initial Loading Screen */}
       {loadingInitial && (
