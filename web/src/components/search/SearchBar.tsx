@@ -55,7 +55,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
           setIsOpen(true);
         }
       } catch (err) {
-        console.error('Search error:', err);
+        console.error('Search error from Supabase:', err);
       } finally {
         setLoading(false);
       }

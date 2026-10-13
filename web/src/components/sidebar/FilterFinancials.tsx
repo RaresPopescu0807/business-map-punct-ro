@@ -71,7 +71,7 @@ export const FilterFinancials: React.FC<FilterFinancialsProps> = ({
         </div>
       </div>
 
-      {/* Bilanț depus Toggle */}
+      {/* Filed Balance Sheet Toggle */}
       <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-emerald-600" />
