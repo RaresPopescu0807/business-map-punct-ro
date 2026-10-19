@@ -1,4 +1,4 @@
-package parser
+package ingest
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geocoder"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/models"
 )
 
@@ -24,7 +23,6 @@ type ONRCStreamOptions struct {
 func StreamONRC(
 	csvPath string,
 	financials map[int64]*models.FinancialRecord,
-	geo *geocoder.LocalitatiGeocoder,
 	opts ONRCStreamOptions,
 	handler func(company *models.Company) error,
 ) (totalRead int64, matchedCount int64, err error) {
@@ -98,8 +96,10 @@ func StreamONRC(
 				continue
 			}
 		} else if opts.FilterActiveOnly {
-			isIndependent := formaJuridica == "PFA" || formaJuridica == "II" || formaJuridica == "IF" || formaJuridica == "PF"
-			if !hasFinancials && !isIndependent {
+			isPFA := formaJuridica == "PFA" || formaJuridica == "II" || formaJuridica == "IF"
+			stare := strings.ToUpper(strings.TrimSpace(parts[4]))
+			isActivePFA := isPFA && (stare == "INREGISTRAT" || stare == "INREGISTRARE" || stare == "AUTORIZAT")
+			if !hasFinancials && !isActivePFA {
 				if err == io.EOF {
 					break
 				}
@@ -108,45 +108,39 @@ func StreamONRC(
 		}
 
 		seenCUIs[cui] = true
+		matchedCount++
 
-		denumire := strings.TrimSpace(parts[0])
-		nrRegCom := strings.TrimSpace(parts[2])
-		dataInmatriculareStr := strings.TrimSpace(parts[3])
-		_ = parts[4] // euid dropped
+		denumire := strings.TrimSpace(parts[2])
+		nrRegCom := strings.TrimSpace(parts[3])
+		stare := strings.TrimSpace(parts[4])
 
-		var dataInmatriculare *time.Time
-		if dataInmatriculareStr != "" {
-			datePart := strings.Split(dataInmatriculareStr, " ")[0]
-			if t, err := time.Parse("02/01/2006", datePart); err == nil {
-				dataInmatriculare = &t
+		var dataInm *time.Time
+		dataInmStr := strings.TrimSpace(parts[6])
+		if len(dataInmStr) >= 10 {
+			if t, errDate := time.Parse("02.01.2006", dataInmStr[:10]); errDate == nil {
+				dataInm = &t
 			}
 		}
 
-		judet := strings.TrimSpace(parts[7])
-		localitate := strings.TrimSpace(parts[8])
-		strada := strings.TrimSpace(parts[9])
-		numarStrada := strings.TrimSpace(parts[10])
-		bloc := strings.TrimSpace(parts[11])
-		scara := strings.TrimSpace(parts[12])
-		etaj := strings.TrimSpace(parts[13])
-		apartament := strings.TrimSpace(parts[14])
-		codPostal := strings.TrimSpace(parts[15])
-
-		var sector *int16
-		if sVal, err := strconv.ParseInt(strings.TrimSpace(parts[16]), 10, 16); err == nil && sVal >= 1 && sVal <= 6 {
-			s := int16(sVal)
-			sector = &s
+		judet := strings.TrimSpace(parts[8])
+		sectorStr := strings.TrimSpace(parts[9])
+		localitate := strings.TrimSpace(parts[10])
+		strada := strings.TrimSpace(parts[11])
+		numar := strings.TrimSpace(parts[12])
+		bloc := strings.TrimSpace(parts[13])
+		scara := strings.TrimSpace(parts[14])
+		etaj := strings.TrimSpace(parts[15])
+		ap := strings.TrimSpace(parts[16])
+		codPostal := ""
+		if len(parts) > 17 {
+			codPostal = strings.TrimSpace(parts[17])
 		}
 
-		// Build complete readable address
-		adresaCompleta := buildFullAddress(judet, localitate, strada, numarStrada, bloc, scara, apartament)
-
-		// Geocode
-		var lat, lon *float64
-		if geo != nil {
-			if latitude, longitude, ok := geo.Lookup(judet, localitate, sector, codPostal, cui); ok {
-				lat = &latitude
-				lon = &longitude
+		var sectorNum *int16
+		if sectorStr != "" {
+			if s, errSec := strconv.ParseInt(sectorStr, 10, 16); errSec == nil && s >= 1 && s <= 6 {
+				sec16 := int16(s)
+				sectorNum = &sec16
 			}
 		}
 
@@ -154,42 +148,37 @@ func StreamONRC(
 			CUI:               cui,
 			Denumire:          denumire,
 			NrRegCom:          nrRegCom,
+			Stare:             stare,
 			FormaJuridica:     formaJuridica,
-			DataInmatriculare: dataInmatriculare,
-			AdresaCompleta:    adresaCompleta,
+			DataInmatriculare: dataInm,
 			Judet:             judet,
 			Localitate:        localitate,
 			Strada:            strada,
-			NumarStrada:       numarStrada,
+			NumarStrada:       numar,
 			Bloc:              bloc,
 			Scara:             scara,
 			Etaj:              etaj,
-			Apartament:        apartament,
+			Apartament:        ap,
 			CodPostal:         codPostal,
-			Sector:            sector,
-			Latitude:          lat,
-			Longitude:         lon,
-			AnFinanciar:       2025,
+			Sector:            sectorNum,
+			AdresaCompleta:    buildFullAddress(judet, localitate, strada, numar, bloc, scara, ap),
+			HasFinancials:     hasFinancials,
 		}
 
-		if hasFinancials && fin != nil {
-			comp.HasFinancials = true
+		if hasFinancials {
 			if fin.CaenCode != "" {
-				code := fin.CaenCode
-				comp.CaenCode = &code
+				comp.CaenCode = &fin.CaenCode
 			}
 			comp.CifraAfaceri = fin.CifraAfaceri
 			comp.ProfitNet = fin.ProfitNet
 			comp.PierdereNeta = fin.PierdereNeta
 			comp.NumarSalariati = fin.NumarSalariati
+			comp.AnFinanciar = 2025
 		}
-
 
 		if err := handler(comp); err != nil {
-			return totalRead, matchedCount, fmt.Errorf("handle company %d: %w", cui, err)
+			return totalRead, matchedCount, err
 		}
-
-		matchedCount++
 
 		if err == io.EOF {
 			break
@@ -200,9 +189,15 @@ func StreamONRC(
 }
 
 func buildFullAddress(judet, localitate, strada, numar, bloc, scara, ap string) string {
-	parts := make([]string, 0, 7)
+	var parts []string
+	if judet != "" {
+		parts = append(parts, "Jud. "+judet)
+	}
+	if localitate != "" {
+		parts = append(parts, localitate)
+	}
 	if strada != "" {
-		parts = append(parts, strada)
+		parts = append(parts, "Str. "+strada)
 	}
 	if numar != "" {
 		parts = append(parts, "Nr. "+numar)
@@ -215,12 +210,6 @@ func buildFullAddress(judet, localitate, strada, numar, bloc, scara, ap string) 
 	}
 	if ap != "" {
 		parts = append(parts, "Ap. "+ap)
-	}
-	if localitate != "" {
-		parts = append(parts, localitate)
-	}
-	if judet != "" && judet != "Bucureşti" {
-		parts = append(parts, "Jud. "+judet)
 	}
 	return strings.Join(parts, ", ")
 }

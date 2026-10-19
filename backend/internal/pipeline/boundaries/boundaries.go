@@ -1,4 +1,4 @@
-package main
+package boundaries
 
 import (
 	"encoding/json"
@@ -10,13 +10,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/qedus/osmpbf"
 )
 
-func RunBoundaries(pbfPath, outPath string) error {
+// Run extracts official county boundaries from the Romania OSM PBF file and saves them to outPath.
+func Run(pbfPath, outPath string) error {
 	t0 := time.Now()
-	pbfPath = resolvePath(pbfPath)
-	outPath = resolvePath(outPath)
+	pbfPath = geo.ResolvePath(pbfPath)
+	outPath = geo.ResolvePath(outPath)
 
 	fmt.Println("======================================================================")
 	fmt.Println("🗺️  PIPELINE STEP: EXTRACT OFFICIAL COUNTY BOUNDARIES FROM OSM PBF")
@@ -70,10 +72,9 @@ func RunBoundaries(pbfPath, outPath string) error {
 			}
 		}
 	}
-	f1.Close()
-	fmt.Printf("✅ Found %d county relations, requiring %d outer boundary ways\n", len(countyRels), len(neededWays))
+	fmt.Printf("✅ Found %d Romanian administrative county relations (%d boundary ways)\n\n", len(countyRels), len(neededWays))
 
-	fmt.Println("📥 Pass 2: Scanning OSM Ways for boundary node sequences...")
+	fmt.Println("📥 Pass 2: Extracting boundary way node definitions...")
 	f2, err := os.Open(pbfPath)
 	if err != nil {
 		return fmt.Errorf("open PBF pass 2: %w", err)
@@ -83,7 +84,11 @@ func RunBoundaries(pbfPath, outPath string) error {
 	d2 := osmpbf.NewDecoder(f2)
 	_ = d2.Start(runtime.GOMAXPROCS(0))
 
-	wayNodes := make(map[int64][]int64, len(neededWays))
+	type WayInfo struct {
+		ID      int64
+		NodeIDs []int64
+	}
+	wayNodes := make(map[int64][]int64)
 	neededNodes := make(map[int64]bool)
 
 	for {
@@ -102,10 +107,9 @@ func RunBoundaries(pbfPath, outPath string) error {
 			}
 		}
 	}
-	f2.Close()
-	fmt.Printf("✅ Loaded %d boundary ways, requiring %d boundary nodes\n", len(wayNodes), len(neededNodes))
+	fmt.Printf("✅ Extracted %d boundary ways (%d unique boundary nodes)\n\n", len(wayNodes), len(neededNodes))
 
-	fmt.Println("📥 Pass 3: Scanning OSM Nodes for boundary coordinates...")
+	fmt.Println("📥 Pass 3: Resolving node GPS coordinates...")
 	f3, err := os.Open(pbfPath)
 	if err != nil {
 		return fmt.Errorf("open PBF pass 3: %w", err)
@@ -115,7 +119,7 @@ func RunBoundaries(pbfPath, outPath string) error {
 	d3 := osmpbf.NewDecoder(f3)
 	_ = d3.Start(runtime.GOMAXPROCS(0))
 
-	nodeCoords := make(map[int64]Point, len(neededNodes))
+	nodeCoords := make(map[int64]geo.Point, len(neededNodes))
 
 	for {
 		v, err := d3.Decode()
@@ -126,77 +130,91 @@ func RunBoundaries(pbfPath, outPath string) error {
 		}
 		if n, ok := v.(*osmpbf.Node); ok {
 			if neededNodes[n.ID] {
-				nodeCoords[n.ID] = Point{Lat: n.Lat, Lon: n.Lon}
+				nodeCoords[n.ID] = geo.Point{Lat: n.Lat, Lon: n.Lon}
 			}
 		}
 	}
-	f3.Close()
-	fmt.Printf("✅ Loaded %d boundary node coordinates\n", len(nodeCoords))
+	fmt.Printf("✅ Resolved coordinates for %d boundary nodes\n\n", len(nodeCoords))
 
-	fmt.Println("🔄 Pass 4: Stitching ways into closed boundary rings...")
-	var allCounties []CountyPolygon
+	fmt.Println("📐 Assembling topological polygon rings for 42 counties...")
+	var allCounties []geo.CountyPolygon
 
 	for iso, cr := range countyRels {
-		type Segment struct {
-			start int64
-			end   int64
-			nodes []int64
-		}
-		var segments []Segment
+		var unjoined [][]int64
 		for _, wid := range cr.WayIDs {
-			nids := wayNodes[wid]
-			if len(nids) >= 2 {
-				segments = append(segments, Segment{
-					start: nids[0],
-					end:   nids[len(nids)-1],
-					nodes: nids,
-				})
+			if nodes, ok := wayNodes[wid]; ok && len(nodes) > 1 {
+				copied := make([]int64, len(nodes))
+				copy(copied, nodes)
+				unjoined = append(unjoined, copied)
 			}
 		}
 
-		var rings [][]Point
-		used := make([]bool, len(segments))
+		var rings [][]geo.Point
 
-		for i := 0; i < len(segments); i++ {
-			if used[i] {
-				continue
-			}
-			used[i] = true
-			currChain := append([]int64{}, segments[i].nodes...)
-			currEnd := segments[i].end
-			currStart := segments[i].start
+		for len(unjoined) > 0 {
+			currChain := unjoined[0]
+			unjoined = unjoined[1:]
 
-			for {
-				extended := false
-				for j := 0; j < len(segments); j++ {
-					if used[j] {
-						continue
-					}
-					if segments[j].start == currEnd {
-						used[j] = true
-						currChain = append(currChain, segments[j].nodes[1:]...)
-						currEnd = segments[j].end
-						extended = true
-						break
-					} else if segments[j].end == currEnd {
-						used[j] = true
-						rev := make([]int64, len(segments[j].nodes))
-						for k := range segments[j].nodes {
-							rev[k] = segments[j].nodes[len(segments[j].nodes)-1-k]
-						}
-						currChain = append(currChain, rev[1:]...)
-						currEnd = rev[len(rev)-1]
-						extended = true
-						break
-					}
-				}
-				if !extended || currEnd == currStart {
+			changed := true
+			for changed {
+				changed = false
+				head := currChain[0]
+				tail := currChain[len(currChain)-1]
+
+				if head == tail && len(currChain) > 2 {
 					break
 				}
+
+				for idx, other := range unjoined {
+					oHead := other[0]
+					oTail := other[len(other)-1]
+
+					if tail == oHead {
+						currChain = append(currChain, other[1:]...)
+						unjoined = append(unjoined[:idx], unjoined[idx+1:]...)
+						changed = true
+						break
+					} else if tail == oTail {
+						for k := len(other) - 2; k >= 0; k-- {
+							currChain = append(currChain, other[k])
+						}
+						unjoined = append(unjoined[:idx], unjoined[idx+1:]...)
+						changed = true
+						break
+					} else if head == oTail {
+						newChain := make([]int64, 0, len(other)+len(currChain)-1)
+						newChain = append(newChain, other...)
+						newChain = append(newChain, currChain[1:]...)
+						currChain = newChain
+						unjoined = append(unjoined[:idx], unjoined[idx+1:]...)
+						changed = true
+						break
+					} else if head == oHead {
+						newChain := make([]int64, 0, len(other)+len(currChain)-1)
+						for k := len(other) - 1; k >= 0; k-- {
+							newChain = append(newChain, other[k])
+						}
+						newChain = append(newChain, currChain[1:]...)
+						currChain = newChain
+						unjoined = append(unjoined[:idx], unjoined[idx+1:]...)
+						changed = true
+						break
+					}
+				}
 			}
 
-			if len(currChain) >= 3 {
-				var pts []Point
+			if currChain[0] == currChain[len(currChain)-1] && len(currChain) >= 4 {
+				var pts []geo.Point
+				for _, nid := range currChain {
+					if pt, ok := nodeCoords[nid]; ok {
+						pts = append(pts, pt)
+					}
+				}
+				if len(pts) >= 4 {
+					rings = append(rings, pts)
+				}
+			} else {
+				var pts []geo.Point
 				for _, nid := range currChain {
 					if pt, ok := nodeCoords[nid]; ok {
 						pts = append(pts, pt)
@@ -227,7 +245,7 @@ func RunBoundaries(pbfPath, outPath string) error {
 			}
 		}
 
-		allCounties = append(allCounties, CountyPolygon{
+		allCounties = append(allCounties, geo.CountyPolygon{
 			Name:     cr.Name,
 			ISO:      iso,
 			MinLat:   minLat,
@@ -253,4 +271,9 @@ func RunBoundaries(pbfPath, outPath string) error {
 	fmt.Printf("🎉 Successfully saved %d county boundaries to %s (%.2f MB) in %v!\n",
 		len(allCounties), outPath, float64(len(outData))/(1024*1024), time.Since(t0).Round(time.Millisecond))
 	return nil
+}
+
+// RunBoundaries is an alias for Run.
+func RunBoundaries(pbfPath, outPath string) error {
+	return Run(pbfPath, outPath)
 }

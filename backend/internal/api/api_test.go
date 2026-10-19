@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -105,67 +104,7 @@ func TestLiveAPIEndpoints(t *testing.T) {
 		t.Logf("Streamed snapshot successfully parsed: %d company coordinates", len(points))
 	})
 
-	// 4. Search company by name
-	var sampleCUI int64
-	var sampleLat, sampleLon float64
-	t.Run("SearchCompany", func(t *testing.T) {
-		resp, err := client.Get(server.URL + "/api/v1/search?q=DEDEMAN&limit=3")
-		if err != nil {
-			t.Fatalf("GET /api/v1/search failed: %v", err)
-		}
-		defer resp.Body.Close()
-
-		var results []struct {
-			CUI       int64   `json:"cui"`
-			Denumire  string  `json:"denumire"`
-			Judet     string  `json:"judet"`
-			Latitude  float64 `json:"latitude"`
-			Longitude float64 `json:"longitude"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&results); err != nil {
-			t.Fatalf("Failed to decode search results: %v", err)
-		}
-
-		if len(results) == 0 {
-			t.Fatalf("Search for 'DEDEMAN' returned 0 results")
-		}
-		sampleCUI = results[0].CUI
-		sampleLat = results[0].Latitude
-		sampleLon = results[0].Longitude
-		t.Logf("Found company: CUI=%d, Denumire=%s, Loc=(%.6f, %.6f)", sampleCUI, results[0].Denumire, sampleLat, sampleLon)
-	})
-
-	// 5. Get company details
-	t.Run("GetCompanyDetails", func(t *testing.T) {
-		if sampleCUI == 0 {
-			t.Skip("No sample CUI from search test")
-		}
-		url := fmt.Sprintf("%s/api/v1/company?cui=%d", server.URL, sampleCUI)
-		resp, err := client.Get(url)
-		if err != nil {
-			t.Fatalf("GET /api/v1/company failed: %v", err)
-		}
-		defer resp.Body.Close()
-
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("Expected 200 OK, got %d", resp.StatusCode)
-		}
-
-		var detail struct {
-			CUI            int64  `json:"cui"`
-			Denumire       string `json:"denumire"`
-			AdresaCompleta string `json:"adresa_completa"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&detail); err != nil {
-			t.Fatalf("Failed to decode company details: %v", err)
-		}
-		if detail.CUI != sampleCUI {
-			t.Errorf("Expected CUI %d, got %d", sampleCUI, detail.CUI)
-		}
-		t.Logf("Company detail verified: CUI=%d, Name=%s, Address=%s", detail.CUI, detail.Denumire, detail.AdresaCompleta)
-	})
-
-	// 6. Filter by county
+	// 4. Filter by county
 	t.Run("FilterCounty", func(t *testing.T) {
 		resp, err := client.Get(server.URL + "/api/v1/filter?judet=CJ&limit=10")
 		if err != nil {

@@ -1,4 +1,4 @@
-package db
+package ingest
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/db"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/models"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -19,7 +20,7 @@ type CompanyLoader struct {
 }
 
 func NewCompanyLoader(ctx context.Context, dbURL string, batchSize int) (*CompanyLoader, error) {
-	pool, err := NewPoolWithOptions(ctx, dbURL, PoolOptions{
+	pool, err := db.NewPoolWithOptions(ctx, dbURL, db.PoolOptions{
 		MaxConns:        10,
 		MinConns:        2,
 		MaxConnLifetime: 1 * time.Hour,
@@ -106,36 +107,29 @@ func (l *CompanyLoader) Flush(ctx context.Context) error {
 			}, nil
 		})
 
-
-		conn, err := l.pool.Acquire(ctx)
-		if err != nil {
-			lastErr = fmt.Errorf("acquire db connection: %w", err)
-			time.Sleep(time.Duration(attempt) * 500 * time.Millisecond)
-			continue
-		}
-
-		rowsCopied, lastErr = conn.CopyFrom(
+		rowsCopied, lastErr = l.pool.CopyFrom(
 			ctx,
 			pgx.Identifier{"public", "companies"},
 			columnNames,
 			source,
 		)
-		conn.Release()
 
 		if lastErr == nil {
 			break
 		}
 
-		fmt.Printf("\n⚠️ Batch copy attempt %d/%d failed: %v. Retrying in %ds...\n", attempt, maxRetries, lastErr, attempt*2)
-		time.Sleep(time.Duration(attempt*2) * time.Second)
+		if attempt < maxRetries {
+			time.Sleep(time.Duration(attempt*attempt) * 500 * time.Millisecond)
+		}
 	}
 
 	if lastErr != nil {
-		return fmt.Errorf("copy from failed after %d attempts: %w", maxRetries, lastErr)
+		return fmt.Errorf("CopyFrom failed after %d attempts: %w", maxRetries, lastErr)
 	}
 
 	l.totalSaved += rowsCopied
 	l.batch = l.batch[:0]
+
 	return nil
 }
 

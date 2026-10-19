@@ -2,8 +2,8 @@ package config
 
 import (
 	"os"
-	"path/filepath"
 
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/joho/godotenv"
 )
 
@@ -33,29 +33,14 @@ func LoadConfig() *Config {
 		SupabaseURL:        os.Getenv("SUPABASE_URL"),
 		SupabaseAnonKey:    os.Getenv("SUPABASE_ANON_KEY"),
 		SupabaseServiceKey: os.Getenv("SUPABASE_SERVICE_ROLE_KEY"),
-		ONRCPath:           resolvePath(getEnvOrDefault("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv")),
-		FinancialsDir:      resolvePath(getEnvOrDefault("FINANCIALS_DIR", "data/raw_data/financials")),
-		LocalitatiPath:     resolvePath(getEnvOrDefault("LOCALITATI_PATH", "data/localitati.csv")),
+		ONRCPath:           geo.ResolvePath(getEnvOrDefault("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv")),
+		FinancialsDir:      geo.ResolvePath(getEnvOrDefault("FINANCIALS_DIR", "data/raw_data/financials")),
+		LocalitatiPath:     geo.ResolvePath(getEnvOrDefault("LOCALITATI_PATH", "data/localitati.csv")),
 		Port:               getEnvOrDefault("PORT", "8080"),
 		Environment:        getEnvOrDefault("ENVIRONMENT", "development"),
 	}
 
 	return cfg
-}
-
-func resolvePath(path string) string {
-	candidates := []string{
-		path,
-		filepath.Join("..", path),
-		filepath.Join("../..", path),
-		filepath.Join("../../..", path),
-	}
-	for _, cand := range candidates {
-		if _, err := os.Stat(cand); err == nil {
-			return cand
-		}
-	}
-	return path
 }
 
 func getEnvOrDefault(key, fallback string) string {

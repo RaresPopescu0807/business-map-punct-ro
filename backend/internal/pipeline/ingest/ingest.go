@@ -1,4 +1,4 @@
-package main
+package ingest
 
 import (
 	"context"
@@ -8,19 +8,16 @@ import (
 	"time"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/config"
-	"github.com/RaresPopescu0807/business-map-punct-ro/internal/db"
-	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geocoder"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/models"
-	"github.com/RaresPopescu0807/business-map-punct-ro/internal/parser"
 )
 
-func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsOnly, all, dryRun bool, batchSize int) error {
+// Run executes the raw ONRC and ANAF financial statements ingestion stage.
+func Run(ctx context.Context, cfg *config.Config, limit int64, financialsOnly, all, dryRun bool, batchSize int) error {
 	fmt.Println("==================================================")
 	fmt.Println("🚀  PIPELINE STEP: INGEST ONRC & FINANCIALS")
 	fmt.Println("==================================================")
 	fmt.Printf("• Financials Directory: %s\n", cfg.FinancialsDir)
 	fmt.Printf("• ONRC File:           %s\n", cfg.ONRCPath)
-	fmt.Printf("• Localities File:      %s\n", cfg.LocalitatiPath)
 	fmt.Printf("• Dry Run Mode:         %v\n", dryRun)
 	fmt.Printf("• Financials Only:      %v\n", financialsOnly)
 	if limit > 0 {
@@ -28,32 +25,23 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 	}
 	fmt.Println("--------------------------------------------------")
 
-	// Step 1: Load Geocoder
-	fmt.Print("📍 Loading Romanian localities database... ")
-	t0 := time.Now()
-	geo, err := geocoder.NewLocalitatiGeocoder(cfg.LocalitatiPath)
-	if err != nil {
-		return fmt.Errorf("load localities: %w", err)
-	}
-	fmt.Printf("Done in %v\n", time.Since(t0).Round(time.Millisecond))
-
-	// Step 2: Load Financials
+	// Step 1: Load Financials
 	fmt.Print("📊 Ingesting 2025 financial statements (ANAF)... ")
-	t0 = time.Now()
-	financials, err := parser.LoadFinancials(cfg.FinancialsDir)
+	t0 := time.Now()
+	financials, err := LoadFinancials(cfg.FinancialsDir)
 	if err != nil {
 		return fmt.Errorf("load financials: %w", err)
 	}
 	fmt.Printf("Loaded %d companies with balance sheets in %v\n", len(financials), time.Since(t0).Round(time.Millisecond))
 
-	// Step 3: Database Loader Setup
-	var loader *db.CompanyLoader
+	// Step 2: Database Loader Setup
+	var loader *CompanyLoader
 	if !dryRun {
 		if cfg.DatabaseURL == "" {
 			return fmt.Errorf("DATABASE_URL is not configured")
 		}
 		fmt.Print("🔌 Connecting to Supabase PostgreSQL... ")
-		loader, err = db.NewCompanyLoader(ctx, cfg.DatabaseURL, batchSize)
+		loader, err = NewCompanyLoader(ctx, cfg.DatabaseURL, batchSize)
 		if err != nil {
 			return fmt.Errorf("connect DB: %w", err)
 		}
@@ -61,17 +49,17 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 		fmt.Println("Connected!")
 	}
 
-	// Step 4: Stream ONRC records and join
+	// Step 3: Stream ONRC records and join
 	fmt.Println("⚡ Streaming and joining ONRC records...")
 	startTime := time.Now()
 	lastReport := time.Now()
 
-	opts := parser.ONRCStreamOptions{
+	opts := ONRCStreamOptions{
 		FilterActiveOnly: !all,
 		FinancialsOnly:   financialsOnly,
 	}
 
-	var processedCount, geocodedCount, financialCount, pfaCount int64
+	var processedCount, financialCount, pfaCount int64
 
 	handler := func(comp *models.Company) error {
 		select {
@@ -81,9 +69,6 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 		}
 
 		processedCount++
-		if comp.Latitude != nil && comp.Longitude != nil {
-			geocodedCount++
-		}
 		if comp.HasFinancials {
 			financialCount++
 		}
@@ -100,9 +85,8 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 		if time.Since(lastReport) >= 2*time.Second {
 			elapsed := time.Since(startTime).Seconds()
 			rate := float64(processedCount) / elapsed
-			fmt.Printf("   ⏳ Processed: %d | Financials: %d | PFAs: %d | Geocoded: %.1f%% (%.0f rec/s)\n",
-				processedCount, financialCount, pfaCount,
-				float64(geocodedCount)/float64(processedCount)*100, rate)
+			fmt.Printf("   ⏳ Processed: %d | Financials: %d | PFAs: %d (%.0f rec/s)\n",
+				processedCount, financialCount, pfaCount, rate)
 			lastReport = time.Now()
 		}
 
@@ -112,7 +96,7 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 		return nil
 	}
 
-	totalRead, matched, err := parser.StreamONRC(cfg.ONRCPath, financials, geo, opts, handler)
+	totalRead, matched, err := StreamONRC(cfg.ONRCPath, financials, opts, handler)
 	if err != nil && !strings.Contains(err.Error(), "LIMIT_REACHED") {
 		return fmt.Errorf("ONRC stream error: %w", err)
 	}
@@ -122,21 +106,23 @@ func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsO
 		if err := loader.Flush(ctx); err != nil {
 			log.Fatalf("Flush error: %v", err)
 		}
-		fmt.Println("Done!")
+		fmt.Printf("Done! Saved %d records.\n", loader.TotalSaved())
 	}
 
-	totalDuration := time.Since(startTime)
-	fmt.Println("--------------------------------------------------")
-	fmt.Println("✅ Ingestion Pipeline Summary:")
-	fmt.Printf("• Total ONRC lines read:   %d\n", totalRead)
-	fmt.Printf("• Total companies imported: %d\n", matched)
-	fmt.Printf("• With 2025 Financials:    %d\n", financialCount)
-	fmt.Printf("• Active PFAs / IIs:       %d\n", pfaCount)
-	fmt.Printf("• Successfully Geocoded:   %d (%.1f%%)\n", geocodedCount, float64(geocodedCount)/float64(processedCount)*100)
-	if loader != nil {
-		fmt.Printf("• Rows saved in Supabase:  %d\n", loader.TotalSaved())
-	}
-	fmt.Printf("• Total Time:              %v\n", totalDuration.Round(time.Millisecond))
 	fmt.Println("==================================================")
+	fmt.Println("🎉 INGESTION COMPLETE")
+	fmt.Println("==================================================")
+	fmt.Printf("• Total ONRC lines read:    %d\n", totalRead)
+	fmt.Printf("• Records matched & loaded: %d\n", matched)
+	fmt.Printf("• With 2025 Financials:     %d\n", financialCount)
+	fmt.Printf("• Total Duration:           %v\n", time.Since(startTime).Round(time.Second))
+	fmt.Println("ℹ️  Next step: run 'pipeline -action=geocode' to compute precision coordinates.")
+	fmt.Println("==================================================")
+
 	return nil
+}
+
+// RunIngest is an alias for Run.
+func RunIngest(ctx context.Context, cfg *config.Config, limit int64, financialsOnly, all, dryRun bool, batchSize int) error {
+	return Run(ctx, cfg, limit, financialsOnly, all, dryRun, batchSize)
 }
