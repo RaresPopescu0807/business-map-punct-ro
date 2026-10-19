@@ -10,6 +10,10 @@ import (
 	"syscall"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/config"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/boundaries"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/ingest"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/refinement/geocode"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/refinement/snapshot"
 )
 
 func main() {
@@ -45,19 +49,19 @@ func main() {
 
 	switch *actionFlag {
 	case "boundaries":
-		if err := RunBoundaries(*pbfFlag, *boundariesOutFlag); err != nil {
+		if err := boundaries.Run(*pbfFlag, *boundariesOutFlag); err != nil {
 			log.Fatalf("❌ Boundaries error: %v", err)
 		}
 	case "snapshot":
-		if err := RunSnapshot(ctx, dbPool.Pool(), *cacheOutFlag); err != nil {
+		if err := snapshot.Run(ctx, dbPool.Pool(), *cacheOutFlag); err != nil {
 			log.Fatalf("❌ Snapshot error: %v", err)
 		}
 	case "geocode":
-		if err := RunGeocode(ctx, dbPool.Pool(), *pbfFlag, *limitFlag, *dryRunFlag, *allFlag, *batchSizeFlag); err != nil {
+		if err := geocode.Run(ctx, dbPool.Pool(), *pbfFlag, *limitFlag, *dryRunFlag, *allFlag, *batchSizeFlag); err != nil {
 			log.Fatalf("❌ Geocode error: %v", err)
 		}
 	case "ingest":
-		if err := RunIngest(ctx, cfg, *limitFlag, *financialsOnlyFlag, *allFlag, *dryRunFlag, *batchSizeFlag); err != nil {
+		if err := ingest.Run(ctx, cfg, *limitFlag, *financialsOnlyFlag, *allFlag, *dryRunFlag, *batchSizeFlag); err != nil {
 			log.Fatalf("❌ Ingest error: %v", err)
 		}
 	case "baseline-migrations":
@@ -79,13 +83,13 @@ func main() {
 		}
 		fmt.Println("✅ Successfully recorded squashed baseline migrations (20260928000001 & 20260928000002) in Supabase!")
 	case "all":
-		if err := RunBoundaries(*pbfFlag, *boundariesOutFlag); err != nil {
+		if err := boundaries.Run(*pbfFlag, *boundariesOutFlag); err != nil {
 			log.Fatalf("❌ Boundaries error: %v", err)
 		}
-		if err := RunGeocode(ctx, dbPool.Pool(), *pbfFlag, *limitFlag, *dryRunFlag, *allFlag, *batchSizeFlag); err != nil {
+		if err := geocode.Run(ctx, dbPool.Pool(), *pbfFlag, *limitFlag, *dryRunFlag, *allFlag, *batchSizeFlag); err != nil {
 			log.Fatalf("❌ Geocode error: %v", err)
 		}
-		if err := RunSnapshot(ctx, dbPool.Pool(), *cacheOutFlag); err != nil {
+		if err := snapshot.Run(ctx, dbPool.Pool(), *cacheOutFlag); err != nil {
 			log.Fatalf("❌ Snapshot error: %v", err)
 		}
 	default:

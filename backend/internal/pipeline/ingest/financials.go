@@ -1,4 +1,4 @@
-package parser
+package ingest
 
 import (
 	"bufio"
@@ -32,38 +32,42 @@ func LoadFinancials(dir string) (map[int64]*models.FinancialRecord, error) {
 		// Process 2025 financial files
 		if strings.Contains(name, "2025") {
 			filePath := filepath.Join(dir, file.Name())
-			count, err := parseFinancialFile(filePath, result)
+			fileRecords, err := ParseFinancialFile(filePath)
 			if err != nil {
 				return nil, fmt.Errorf("parse %s: %w", filePath, err)
 			}
-			fmt.Printf("Loaded %d records from %s\n", count, file.Name())
+			for cui, rec := range fileRecords {
+				result[cui] = rec
+			}
+			fmt.Printf("Loaded %d records from %s\n", len(fileRecords), file.Name())
 		}
 	}
 
 	return result, nil
 }
 
-func parseFinancialFile(filePath string, out map[int64]*models.FinancialRecord) (int, error) {
+// ParseFinancialFile reads a single financial balance sheet file and returns a map of CUI to FinancialRecord.
+func ParseFinancialFile(filePath string) (map[int64]*models.FinancialRecord, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer file.Close()
 
 	reader := bufio.NewReaderSize(file, 2*1024*1024)
-	count := 0
+	records := make(map[int64]*models.FinancialRecord)
 
 	// Read header line
 	headerLine, err := reader.ReadString('\n')
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	_ = headerLine
 
 	for {
 		line, err := reader.ReadString('\n')
 		if err != nil && err != io.EOF {
-			return count, err
+			return nil, err
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
@@ -117,15 +121,14 @@ func parseFinancialFile(filePath string, out map[int64]*models.FinancialRecord) 
 			NumarSalariati:    int32(parseInt64(parts[21])),
 		}
 
-		out[cui] = rec
-		count++
+		records[cui] = rec
 
 		if err == io.EOF {
 			break
 		}
 	}
 
-	return count, nil
+	return records, nil
 }
 
 func parseInt64(s string) int64 {

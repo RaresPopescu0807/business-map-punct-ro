@@ -1,4 +1,4 @@
-package main
+package snapshot
 
 import (
 	"bytes"
@@ -11,13 +11,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/gzip"
 )
 
-func RunSnapshot(ctx context.Context, pool *pgxpool.Pool, cachePath string) error {
+// Run queries all valid company coordinates from Supabase and rebuilds the compact binary cache.
+func Run(ctx context.Context, pool *pgxpool.Pool, cachePath string) error {
 	t0 := time.Now()
-	cachePath = resolvePath(cachePath)
+	cachePath = geo.ResolvePath(cachePath)
 
 	fmt.Println("======================================================================")
 	fmt.Println("📦  PIPELINE STEP: REBUILD COMPACT BINARY SNAPSHOT CACHE")
@@ -99,11 +101,15 @@ func RunSnapshot(ctx context.Context, pool *pgxpool.Pool, cachePath string) erro
 		"etag":         etag,
 		"created_at":   time.Now(),
 	})
-	if err := os.WriteFile(metaPath, metaJSON, 0644); err != nil {
-		return fmt.Errorf("write meta file: %w", err)
-	}
+	_ = os.WriteFile(metaPath, metaJSON, 0644)
 
-	fmt.Printf("🎉 Successfully generated snapshot: %d points, %.1f MB compressed (ETag: %s) in %v!\n\n",
-		len(points), float64(len(compressedBytes))/(1024*1024), etag, time.Since(t0).Round(time.Millisecond))
+	fmt.Printf("🎉 Successfully saved binary cache to %s (%.2f MB, ETag: %s) in %v!\n\n",
+		cachePath, float64(len(compressedBytes))/(1024*1024), etag, time.Since(t0).Round(time.Millisecond))
+
 	return nil
+}
+
+// RunSnapshot is an alias for Run.
+func RunSnapshot(ctx context.Context, pool *pgxpool.Pool, cachePath string) error {
+	return Run(ctx, pool, cachePath)
 }

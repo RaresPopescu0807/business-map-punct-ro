@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/klauspost/compress/gzip"
 )
@@ -22,18 +23,7 @@ func getSnapshotCachePath() string {
 	if p := os.Getenv("SNAPSHOT_CACHE_PATH"); p != "" {
 		return p
 	}
-	candidates := []string{
-		"data/snapshot_cache.bin.gz",
-		"../data/snapshot_cache.bin.gz",
-		"../../data/snapshot_cache.bin.gz",
-		"../../../data/snapshot_cache.bin.gz",
-	}
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			return c
-		}
-	}
-	return "data/snapshot_cache.bin.gz"
+	return geo.ResolvePath("data/snapshot_cache.bin.gz")
 }
 
 type SnapshotManager struct {
