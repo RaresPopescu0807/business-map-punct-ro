@@ -1,13 +1,3 @@
-export interface CompactCompanyPoint {
-  cui: number;
-  lon: number;
-  lat: number;
-  caen: string;
-  formaJuridica: string;
-  turnover: number;
-  employees: number;
-}
-
 export interface CompanyDetails {
   cui: number;
   denumire: string;
@@ -19,13 +9,22 @@ export interface CompanyDetails {
   adresa_completa: string;
   judet: string;
   localitate: string;
-  has_financials: boolean;
   cifra_afaceri: number;
   profit_net: number;
   pierdere_neta: number;
   numar_salariati: number;
   an_financiar: number;
   dist_meters?: number;
+}
+
+/** A search_companies result. */
+export interface SearchResult
+  extends Pick<
+    CompanyDetails,
+    'cui' | 'denumire' | 'forma_juridica' | 'judet' | 'localitate' | 'caen_code' | 'cifra_afaceri' | 'numar_salariati'
+  > {
+  lat: number; // 0 when the company is not placed on the map
+  lon: number;
 }
 
 export interface CaenItem {
@@ -47,11 +46,8 @@ export interface FilterState {
   caenDivision: string;
   caenCode: string;
   legalForms: string[];
-  hasFinancialsOnly: boolean;
   minTurnover: number;
-  maxTurnover: number;
-  minEmployees: number;
-  maxEmployees: number;
+  employeeRange: string; // 'ALL' or a key of EMPLOYEE_BRACKETS
   profitOnly: boolean;
   lossOnly: boolean;
 }
@@ -63,3 +59,5 @@ export interface MapViewState {
   pitch: number;
   bearing: number;
 }
+
+export type MapTheme = 'voyager' | 'dark';

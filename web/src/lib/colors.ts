@@ -1,28 +1,12 @@
-export type RGBAColor = [number, number, number, number];
+import type { MapTheme } from './types';
 
-export const LEGAL_FORM_COLORS: Record<string, [number, number, number]> = {
-  SRL: [0, 102, 204],    // Blue
-  PFA: [16, 185, 129],   // Emerald
-  SA: [147, 51, 234],    // Purple
-  II: [245, 158, 11],    // Amber
-  IF: [234, 88, 12],     // Orange
-  PF: [20, 184, 166],    // Teal
-};
-
-export const DEFAULT_COLOR: [number, number, number] = [100, 116, 139]; // Slate
-
-export function getCompanyColor(formaJuridica: string, opacity: number = 220): RGBAColor {
-  const rgb = LEGAL_FORM_COLORS[formaJuridica.toUpperCase()] || DEFAULT_COLOR;
-  return [rgb[0], rgb[1], rgb[2], opacity];
-}
+type RGBAColor = [number, number, number, number];
 
 export function getDensityColor(
   count: number,
-  theme: 'voyager' | 'positron' | 'dark' = 'voyager'
+  theme: MapTheme = 'voyager'
 ): RGBAColor {
-  const isDark = theme === 'dark';
-
-  if (isDark) {
+  if (theme === 'dark') {
     if (count <= 1) return [56, 189, 248, 110];        // Soft cyan
     if (count <= 4) return [56, 189, 248, 175];        // Medium vibrant cyan
     if (count <= 9) return [125, 211, 252, 225];       // Bright electric cyan
@@ -30,7 +14,7 @@ export function getDensityColor(
     return [255, 255, 255, 255];                       // Pure glowing white
   }
 
-  // Light basemaps (voyager, positron)
+  // Light basemap (voyager)
   if (count <= 1) return [59, 130, 246, 120];          // Soft translucent blue
   if (count <= 4) return [37, 99, 235, 175];          // Medium rich blue
   if (count <= 9) return [29, 78, 216, 220];          // Deep cobalt
@@ -91,18 +75,3 @@ export function calculatePointRadius(zoom: number): number {
     return -5 * zoom + 80;
   }
 }
-
-export function formatRON(amount: number): string {
-  if (amount == null || isNaN(amount)) return '0 RON';
-  if (amount >= 1_000_000_000) {
-    return (amount / 1_000_000_000).toFixed(2) + ' Mld RON';
-  }
-  if (amount >= 1_000_000) {
-    return (amount / 1_000_000).toFixed(2) + ' Mil RON';
-  }
-  if (amount >= 1_000) {
-    return (amount / 1_000).toFixed(0) + ' Mii RON';
-  }
-  return amount.toLocaleString('ro-RO') + ' RON';
-}
-

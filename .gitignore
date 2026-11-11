@@ -7,18 +7,15 @@
 # Large datasets & raw imports (avoids GitHub 100MB file limit)
 data/raw_data/
 data/nomenclature/
-data/geocoding_results_staging.csv
-data/county_boundaries.json
-data/snapshot_cache.*
-data/strazi_rezolvate.csv
+data/geocode_report.csv
+data/snapshot.json.gz*
 *.csv.gz
 *.tar.gz
 *.zip
 *.parquet
 *.osm.pbf
-*.bin.gz
 
-# Ignore large raw CSV files, but keep localitati.csv
+# Ignore large raw CSV files
 data/raw_data/*.csv
 data/raw_data/*/*.csv
 data/raw_data/*/*.txt
@@ -26,9 +23,7 @@ data/raw_data/*/*.txt
 # Go build binaries & outputs
 /bin/
 backend/bin/
-backend/server
 backend/pipeline
-/server
 /pipeline
 *.exe
 *.exe~

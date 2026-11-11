@@ -1,21 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, Loader2, MapPin } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import { formatRON } from '../../lib/colors';
+import { formatRON } from '../../lib/format';
+import type { SearchResult } from '../../lib/types';
 
-interface SearchResult {
-  cui: number;
-  denumire: string;
-  forma_juridica: string;
-  judet: string;
-  localitate: string;
-  caen_code: string;
-  cifra_afaceri: number;
-  numar_salariati: number;
-}
+// Companies are searched for once the query has this many characters and has not changed
+// for SEARCH_DELAY_MS; at most MAX_RESULTS of them are shown.
+const MIN_QUERY_LENGTH = 2;
+const SEARCH_DELAY_MS = 250;
+const MAX_RESULTS = 8;
 
 interface SearchBarProps {
-  onSelectCompany: (cui: number) => void;
+  onSelectCompany: (company: SearchResult) => void;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
@@ -36,7 +32,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
   }, []);
 
   useEffect(() => {
-    if (query.trim().length < 2) {
+    if (query.trim().length < MIN_QUERY_LENGTH) {
       setResults([]);
       setIsOpen(false);
       return;
@@ -47,7 +43,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
       try {
         const { data, error } = await supabase.rpc('search_companies', {
           p_query: query.trim(),
-          p_limit: 8,
+          p_limit: MAX_RESULTS,
         });
 
         if (!error && data) {
@@ -59,13 +55,13 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
       } finally {
         setLoading(false);
       }
-    }, 250);
+    }, SEARCH_DELAY_MS);
 
     return () => clearTimeout(timer);
   }, [query]);
 
   return (
-    <div ref={containerRef} className="relative w-72 sm:w-96">
+    <div ref={containerRef} className="relative w-full">
       <div className="relative">
         <input
           type="text"
@@ -87,7 +83,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
             <button
               key={comp.cui}
               onClick={() => {
-                onSelectCompany(comp.cui);
+                onSelectCompany(comp);
                 setIsOpen(false);
                 setQuery(comp.denumire);
               }}

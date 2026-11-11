@@ -1,45 +1,38 @@
-.PHONY: all build build-go build-web run-server dev-web pipeline-boundaries pipeline-geocode pipeline-snapshot pipeline-ingest pipeline-all clean
+.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all clean
 
 all: build
 
 # Build everything (Go binaries + React production bundle)
 build: build-go build-web
 
-# Build Go binaries
+# Build the pipeline
 build-go:
 	@mkdir -p bin
 	cd backend && go build -o ../bin/pipeline ./cmd/pipeline
-	cd backend && go build -o ../bin/server ./cmd/server
-	@echo "✅ Built bin/pipeline and bin/server"
+	@echo "✅ Built bin/pipeline"
 
 # Build React production bundle
 build-web:
 	npm --prefix web run build
 	@echo "✅ Built web/dist"
 
-# Start the Go API server
-run-server: build-go
-	./bin/server
-
 # Start the Vite React development server
 dev-web:
 	npm --prefix web run dev
 
-# Pipeline Commands
-pipeline-boundaries: build-go
-	./bin/pipeline -action=boundaries
+# Run the Go tests
+test:
+	cd backend && go test ./...
 
-pipeline-geocode: build-go
-	./bin/pipeline -action=geocode
+# Pipeline Commands (add flags with ARGS, e.g. make pipeline-import ARGS=-dry-run)
+pipeline-import: build-go
+	./bin/pipeline import $(ARGS)
 
 pipeline-snapshot: build-go
-	./bin/pipeline -action=snapshot
-
-pipeline-ingest: build-go
-	./bin/pipeline -action=ingest
+	./bin/pipeline snapshot $(ARGS)
 
 pipeline-all: build-go
-	./bin/pipeline -action=all
+	./bin/pipeline all $(ARGS)
 
 clean:
 	rm -rf bin web/dist

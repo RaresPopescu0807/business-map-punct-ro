@@ -1,93 +1,56 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Briefcase } from 'lucide-react';
-import type { CaenItem } from '../../lib/types';
+import type { CaenItem, FilterState } from '../../lib/types';
+import { CONTROL_CLASS, Field, FilterHeading, SELECT_CLASS } from './fields';
 
-interface FilterCaenProps {
-  selectedSection: string;
-  selectedDivision: string;
-  selectedCode: string;
-  onSectionChange: (sec: string) => void;
-  onDivisionChange: (div: string) => void;
-  onCodeChange: (code: string) => void;
+interface CaenOption {
+  code: string;
+  name: string;
 }
 
-export const FilterCaen: React.FC<FilterCaenProps> = ({
-  selectedSection,
-  selectedDivision,
-  selectedCode,
-  onSectionChange,
-  onDivisionChange,
-  onCodeChange,
-}) => {
+// The distinct sections or divisions of items, sorted by code.
+function distinctOptions(items: CaenItem[], level: 'section' | 'division'): CaenOption[] {
+  const names = new Map<string, string>();
+  for (const item of items) {
+    const code = item[`${level}_code`];
+    if (code && !names.has(code)) names.set(code, item[`${level}_name`]);
+  }
+  return Array.from(names, ([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code));
+}
+
+interface FilterCaenProps {
+  filters: FilterState;
+  onChange: (patch: Partial<FilterState>) => void;
+}
+
+export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => {
   const [caenList, setCaenList] = useState<CaenItem[]>([]);
-  const [sections, setSections] = useState<{ code: string; name: string }[]>([]);
-  const [divisions, setDivisions] = useState<{ code: string; name: string }[]>([]);
 
   useEffect(() => {
     fetch('/data/caen_rev2.json')
       .then((res) => res.json())
-      .then((data: CaenItem[]) => {
-        setCaenList(data);
-
-        // Extract unique sections
-        const secMap = new Map<string, string>();
-        data.forEach((item) => {
-          if (item.section_code && !secMap.has(item.section_code)) {
-            secMap.set(item.section_code, item.section_name);
-          }
-        });
-        const secs = Array.from(secMap.entries()).map(([code, name]) => ({ code, name }));
-        secs.sort((a, b) => a.code.localeCompare(b.code));
-        setSections(secs);
-      })
+      .then((data: CaenItem[]) => setCaenList(data))
       .catch((err) => console.error('Failed to load CAEN JSON:', err));
   }, []);
 
-  // Update divisions whenever selected section changes
-  useEffect(() => {
-    if (!selectedSection || selectedSection === 'ALL') {
-      const divMap = new Map<string, string>();
-      caenList.forEach((item) => {
-        if (item.division_code && !divMap.has(item.division_code)) {
-          divMap.set(item.division_code, item.division_name);
-        }
-      });
-      const divs = Array.from(divMap.entries()).map(([code, name]) => ({ code, name }));
-      divs.sort((a, b) => a.code.localeCompare(b.code));
-      setDivisions(divs);
-    } else {
-      const divMap = new Map<string, string>();
-      caenList
-        .filter((item) => item.section_code === selectedSection)
-        .forEach((item) => {
-          if (item.division_code && !divMap.has(item.division_code)) {
-            divMap.set(item.division_code, item.division_name);
-          }
-        });
-      const divs = Array.from(divMap.entries()).map(([code, name]) => ({ code, name }));
-      divs.sort((a, b) => a.code.localeCompare(b.code));
-      setDivisions(divs);
-    }
-  }, [selectedSection, caenList]);
+  const sections = useMemo(() => distinctOptions(caenList, 'section'), [caenList]);
+
+  // The divisions of the selected section, or all of them.
+  const divisions = useMemo(() => {
+    const section = filters.caenSection;
+    const items = !section || section === 'ALL' ? caenList : caenList.filter((item) => item.section_code === section);
+    return distinctOptions(items, 'division');
+  }, [caenList, filters.caenSection]);
 
   return (
     <div className="space-y-3.5">
-      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-        <Briefcase className="w-3.5 h-3.5 text-slate-400" />
-        Domeniu de Activitate (CAEN)
-      </div>
+      <FilterHeading icon={Briefcase}>Domeniu de Activitate (CAEN)</FilterHeading>
 
-      {/* Section Picker */}
-      <div>
-        <label className="block text-xs font-medium text-slate-600 mb-1">Secțiune CAEN</label>
+      <Field label="Secțiune CAEN">
         <select
-          value={selectedSection}
-          onChange={(e) => {
-            onSectionChange(e.target.value);
-            onDivisionChange('');
-            onCodeChange('');
-          }}
-          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          value={filters.caenSection}
+          onChange={(e) => onChange({ caenSection: e.target.value, caenDivision: '', caenCode: '' })}
+          className={SELECT_CLASS}
         >
           <option value="ALL">Toate domeniile de activitate</option>
           {sections.map((s) => (
@@ -96,18 +59,13 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({
             </option>
           ))}
         </select>
-      </div>
+      </Field>
 
-      {/* Division Picker */}
-      <div>
-        <label className="block text-xs font-medium text-slate-600 mb-1">Diviziune (Ramură)</label>
+      <Field label="Diviziune (Ramură)">
         <select
-          value={selectedDivision}
-          onChange={(e) => {
-            onDivisionChange(e.target.value);
-            onCodeChange('');
-          }}
-          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          value={filters.caenDivision}
+          onChange={(e) => onChange({ caenDivision: e.target.value, caenCode: '' })}
+          className={SELECT_CLASS}
         >
           <option value="">Toate diviziunile</option>
           {divisions.map((d) => (
@@ -116,20 +74,18 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({
             </option>
           ))}
         </select>
-      </div>
+      </Field>
 
-      {/* Specific CAEN code input */}
-      <div>
-        <label className="block text-xs font-medium text-slate-600 mb-1">Cod Clasă Exact (4 cifre)</label>
+      <Field label="Cod Clasă Exact (4 cifre)">
         <input
           type="text"
           maxLength={4}
-          value={selectedCode}
-          onChange={(e) => onCodeChange(e.target.value)}
+          value={filters.caenCode}
+          onChange={(e) => onChange({ caenCode: e.target.value })}
           placeholder="ex: 6201, 5610, 4711..."
-          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500"
+          className={CONTROL_CLASS}
         />
-      </div>
+      </Field>
     </div>
   );
 };

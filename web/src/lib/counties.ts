@@ -50,3 +50,21 @@ export const ROMANIAN_COUNTIES: CountyInfo[] = [
   { name: 'Vâlcea', code: 'VL', lat: 45.0997, lon: 24.3693, zoom: 10 },
   { name: 'Vrancea', code: 'VN', lat: 45.6960, lon: 27.1831, zoom: 10 },
 ];
+
+// Bucharest's six sectors, which the county dropdown lists under Bucureşti.
+// Coordinates are approximate sector centres, for the map to fly to.
+export interface SectorInfo {
+  sector: number;
+  lat: number;
+  lon: number;
+  zoom: number;
+}
+
+export const BUCHAREST_SECTORS: SectorInfo[] = [
+  { sector: 1, lat: 44.4800, lon: 26.0700, zoom: 12 },
+  { sector: 2, lat: 44.4520, lon: 26.1400, zoom: 12.5 },
+  { sector: 3, lat: 44.4180, lon: 26.1550, zoom: 12.5 },
+  { sector: 4, lat: 44.3800, lon: 26.1100, zoom: 12.5 },
+  { sector: 5, lat: 44.4000, lon: 26.0550, zoom: 12.5 },
+  { sector: 6, lat: 44.4380, lon: 26.0250, zoom: 12.5 },
+];
