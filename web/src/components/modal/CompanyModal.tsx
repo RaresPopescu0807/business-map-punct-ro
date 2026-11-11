@@ -1,11 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  X, Building2, MapPin, Calendar, TrendingUp, Users, DollarSign, 
-  FileText, ChevronLeft, ChevronRight, ChevronDown 
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X, Building2, MapPin, Calendar, TrendingUp, Users, DollarSign,
+  FileText, ChevronLeft, ChevronRight, ChevronDown
 } from 'lucide-react';
 
 import type { CompanyDetails } from '../../lib/types';
-import { formatRON } from '../../lib/colors';
+import { formatRON } from '../../lib/format';
+
+// Legal forms of self-employed people, whose badge has its own colour.
+const INDEPENDENT_FORMS = ['PFA', 'II', 'IF', 'PF'];
+
+// The index step places from index in a list of count, wrapping around at both ends.
+function wrapIndex(index: number, step: number, count: number): number {
+  return (index + step + count) % count;
+}
 
 interface CompanyModalProps {
   companies: CompanyDetails[] | null;
@@ -13,15 +21,14 @@ interface CompanyModalProps {
   onClose: () => void;
 }
 
-export const CompanyModal: React.FC<CompanyModalProps> = ({ 
-  companies, 
-  selectedCui, 
-  onClose 
+export const CompanyModal: React.FC<CompanyModalProps> = ({
+  companies,
+  selectedCui,
+  onClose
 }) => {
-  if (!companies || companies.length === 0) return null;
-
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [showAllList, setShowAllList] = useState<boolean>(false);
+  const activeItemRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (companies && companies.length > 0) {
@@ -35,122 +42,135 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
     }
   }, [companies, selectedCui]);
 
-  // Keyboard navigation: Left/Right arrows to flip companies, Escape to close
+  // Opening the company list brings the current company into view.
+  useEffect(() => {
+    if (showAllList) activeItemRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [showAllList]);
+
+  // Keyboard navigation: Left/Right arrows to flip companies, Escape to close the list, then the modal
   useEffect(() => {
     if (!companies || companies.length === 0) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') {
-        setCurrentIndex((prev) => (prev < companies.length - 1 ? prev + 1 : 0));
+        setCurrentIndex((prev) => wrapIndex(prev, 1, companies.length));
       } else if (e.key === 'ArrowLeft') {
-        setCurrentIndex((prev) => (prev > 0 ? prev - 1 : companies.length - 1));
+        setCurrentIndex((prev) => wrapIndex(prev, -1, companies.length));
       } else if (e.key === 'Escape') {
-        onClose();
+        if (showAllList) setShowAllList(false);
+        else onClose();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [companies, onClose]);
+  }, [companies, onClose, showAllList]);
+
+  if (!companies || companies.length === 0) return null;
 
   const company = companies[currentIndex] || companies[0];
-  const isIndependent = ['PFA', 'II', 'IF', 'PF'].includes(company.forma_juridica.toUpperCase());
+  const isIndependent = INDEPENDENT_FORMS.includes(company.forma_juridica.toUpperCase());
   const hasMultiple = companies.length > 1;
 
-  const handlePrev = (e: React.MouseEvent) => {
+  const step = (e: React.MouseEvent, delta: number) => {
     e.stopPropagation();
-    setCurrentIndex((prev) => (prev > 0 ? prev - 1 : companies.length - 1));
-  };
-
-  const handleNext = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setCurrentIndex((prev) => (prev < companies.length - 1 ? prev + 1 : 0));
+    setCurrentIndex((prev) => wrapIndex(prev, delta, companies.length));
   };
 
   return (
-    <div 
-      className="fixed inset-0 z-50 flex items-start justify-center pt-10 sm:pt-16 p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150 overflow-y-auto"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={onClose}
     >
-      <div 
-        className="relative w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col"
+      <div
+        className="relative w-full max-w-2xl max-h-full bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Multi-company Location Switcher Bar */}
-        {hasMultiple && (
-          <div className="bg-slate-950 text-white px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-slate-800 text-xs select-none">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="flex h-2 w-2 relative flex-shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
-              </span>
-              <span className="font-semibold text-slate-200 truncate">
-                {companies.length} companii la această adresă
-              </span>
-              <span className="text-slate-400 font-mono text-[11px] tabular-nums whitespace-nowrap">
-                ({currentIndex + 1}/{companies.length})
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-              <button
-                onClick={handlePrev}
-                className="w-8 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 active:scale-95 text-slate-200 hover:text-white transition-all cursor-pointer"
-                title="Compania anterioară (Săgeată Stânga)"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                onClick={handleNext}
-                className="w-8 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 active:scale-95 text-slate-200 hover:text-white transition-all cursor-pointer"
-                title="Compania următoare (Săgeată Dreapta)"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <button
-                onClick={() => setShowAllList(!showAllList)}
-                className={`ml-1 px-2.5 h-7 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
-                  showAllList ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                }`}
-              >
-                <span>Toate</span>
-                <ChevronDown className={`w-3.5 h-3.5 transform transition-transform ${showAllList ? 'rotate-180' : ''}`} />
-              </button>
-            </div>
-          </div>
+        {/* Click-away layer while the company list is open: dims the details and closes the list */}
+        {showAllList && (
+          <div
+            className="absolute inset-0 z-10 bg-slate-950/40"
+            onClick={() => setShowAllList(false)}
+          />
         )}
 
-        {/* Multi-company Collapsible List */}
-        {hasMultiple && showAllList && (
-          <div className="max-h-52 overflow-y-auto bg-slate-900 border-b border-slate-800 p-2 divide-y divide-slate-800/80 text-xs">
-            {companies.map((c, idx) => (
-              <button
-                key={c.cui}
-                onClick={() => {
-                  setCurrentIndex(idx);
-                  setShowAllList(false);
-                }}
-                className={`w-full text-left p-2 rounded-lg flex items-center justify-between hover:bg-slate-800/80 transition-colors ${
-                  idx === currentIndex ? 'bg-blue-600/25 text-white border border-blue-500/40' : 'text-slate-300'
-                }`}
-              >
-                <div className="truncate pr-3">
-                  <span className="font-semibold block truncate text-slate-100">{c.denumire}</span>
-                  <span className="text-[10px] text-slate-400">CUI: {c.cui} · {c.forma_juridica}</span>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  <span className="font-mono text-emerald-400 font-semibold block text-[11px]">
-                    {c.cifra_afaceri > 0 ? formatRON(c.cifra_afaceri) : '0 RON'}
-                  </span>
-                  <span className="text-[10px] text-slate-400">{c.numar_salariati} salariați</span>
-                </div>
-              </button>
-            ))}
+        {/* Multi-company Location Switcher Bar, with the company list dropping down over the details */}
+        {hasMultiple && (
+          <div className="relative z-20 flex-shrink-0">
+            <div className="bg-slate-950 text-white px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-slate-800 text-xs select-none">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-2 w-2 relative flex-shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+                </span>
+                <span className="font-semibold text-slate-200 truncate">
+                  {companies.length} companii la această adresă
+                </span>
+                <span className="text-slate-400 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                  ({currentIndex + 1}/{companies.length})
+                </span>
+              </div>
+  
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  onClick={(e) => step(e, -1)}
+                  className="w-8 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 active:scale-95 text-slate-200 hover:text-white transition-all cursor-pointer"
+                  title="Compania anterioară (Săgeată Stânga)"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={(e) => step(e, 1)}
+                  className="w-8 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-blue-600 active:scale-95 text-slate-200 hover:text-white transition-all cursor-pointer"
+                  title="Compania următoare (Săgeată Dreapta)"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setShowAllList(!showAllList)}
+                  className={`ml-1 px-2.5 h-7 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer ${
+                    showAllList ? 'bg-blue-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  <span>Toate</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transform transition-transform ${showAllList ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
+            </div>
+            {/* Company list: overlays the details instead of pushing them down */}
+            {showAllList && (
+              <div className="absolute top-full left-0 right-0 max-h-[min(20rem,60vh)] overflow-y-auto overscroll-contain bg-slate-900 border-b border-slate-800 shadow-2xl p-2 divide-y divide-slate-800/80 text-xs">
+                {companies.map((c, idx) => (
+                  <button
+                    key={c.cui}
+                    ref={idx === currentIndex ? activeItemRef : undefined}
+                    onClick={() => {
+                      setCurrentIndex(idx);
+                      setShowAllList(false);
+                    }}
+                    className={`w-full text-left p-2 rounded-lg flex items-center justify-between hover:bg-slate-800/80 transition-colors ${
+                      idx === currentIndex ? 'bg-blue-600/25 text-white border border-blue-500/40' : 'text-slate-300'
+                    }`}
+                  >
+                    <div className="truncate pr-3">
+                      <span className="font-semibold block truncate text-slate-100">{c.denumire}</span>
+                      <span className="text-[10px] text-slate-400">CUI: {c.cui} · {c.forma_juridica}</span>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <span className="font-mono text-emerald-400 font-semibold block text-[11px]">
+                        {c.cifra_afaceri > 0 ? formatRON(c.cifra_afaceri) : '0 RON'}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{c.numar_salariati} salariați</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {/* Header */}
-        <div className="p-5 sm:p-6 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-start justify-between min-h-[96px]">
+        <div className="flex-shrink-0 p-5 sm:p-6 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-start justify-between min-h-[96px]">
           <div className="space-y-1.5 pr-6 flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${
@@ -172,8 +192,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
           </button>
         </div>
 
-        {/* Content with fixed height to prevent vertical jitter */}
-        <div className="p-6 space-y-4 h-[380px] sm:h-[400px] overflow-y-auto text-slate-700 text-sm overscroll-contain">
+        {/* Content with fixed height to prevent vertical jitter; shrinks (and scrolls) on short screens */}
+        <div className="p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto text-slate-700 text-sm overscroll-contain">
           {/* Address & Registration */}
           <div className="grid grid-cols-1 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
             <div className="flex items-start gap-2.5">
@@ -184,17 +204,17 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-6 pt-2 border-t border-slate-200/60">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-slate-400" />
+            <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
+              <div className="flex items-start gap-2.5">
+                <Building2 className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
                 <div>
                   <span className="text-xs text-slate-500 block font-medium">Nr. Înregistrare</span>
                   <span className="font-semibold text-slate-800">{company.nr_reg_com || 'N/A'}</span>
                 </div>
               </div>
               {company.data_inmatriculare && (
-                <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-slate-400" />
+                <div className="flex items-start gap-2.5">
+                  <Calendar className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
                   <div>
                     <span className="text-xs text-slate-500 block font-medium">Dată Înființare</span>
                     <span className="font-semibold text-slate-800">
@@ -223,81 +243,75 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Indicatori Financiari ({company.an_financiar || 2025})
               </span>
-              {company.has_financials && (
-                <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-medium">
-                  Bilanț ANAF Validat
-                </span>
-              )}
+              <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-medium">
+                Bilanț ANAF Validat
+              </span>
             </div>
 
-            {company.has_financials ? (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100">
-                  <div className="flex items-center gap-1.5 text-blue-700 text-xs font-semibold mb-1">
-                    <DollarSign className="w-3.5 h-3.5" />
-                    Cifră de Afaceri
-                  </div>
-                  <div className="text-base font-bold text-slate-900">{formatRON(company.cifra_afaceri)}</div>
-                </div>
-
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <div className="flex items-center gap-1.5 text-slate-700 text-xs font-semibold mb-1">
-                    <Users className="w-3.5 h-3.5" />
-                    Număr Salariați
-                  </div>
-                  <div className="text-base font-bold text-slate-900">{company.numar_salariati}</div>
-                </div>
-
-                <div className={`p-3 rounded-xl border col-span-2 ${
-                  company.profit_net > 0 
-                    ? 'bg-emerald-50/60 border-emerald-100' 
-                    : company.pierdere_neta > 0 
-                    ? 'bg-rose-50/60 border-rose-100' 
-                    : 'bg-slate-50 border-slate-100'
-                }`}>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                      <TrendingUp className="w-3.5 h-3.5" />
-                      Rezultat Financiar Net
-                    </div>
-                    {company.profit_net > 0 && (
-                      <span className="text-xs font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded">
-                        Profit: +{formatRON(company.profit_net)}
-                      </span>
-                    )}
-                    {company.pierdere_neta > 0 && (
-                      <span className="text-xs font-bold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded">
-                        Pierdere: -{formatRON(company.pierdere_neta)}
-                      </span>
-                    )}
-                    {company.profit_net === 0 && company.pierdere_neta === 0 && (
-                      <span className="text-xs font-medium text-slate-500">0 RON / Echilibru</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="p-4 bg-amber-50/80 rounded-xl border border-amber-200 text-amber-900 text-xs space-y-1">
-                <span className="font-bold block">Fără Bilanț Anual Depus</span>
-                <p className="text-amber-800 leading-relaxed">
-                  {isIndependent 
-                    ? 'Persoanele Fizice Autorizate (PFA, II, IF) organizează contabilitate în partidă simplă și depun Declarația Unică (Formular 212). Datele lor financiare sunt protejate prin secretul fiscal și nu sunt publicate de ANAF.'
-                    : 'Această companie este înregistrată la ONRC, însă nu a înregistrat bilanț contabil la ANAF pentru anul fiscal raportat.'}
-                </p>
-              </div>
-            )}
+            <Financials company={company} />
           </div>
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <span>Surse: ONRC & ANAF (date deschise)</span>
+        <div className="flex-shrink-0 px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+          <span>Surse: ONRC & ANAF (date publice)</span>
           <button
             onClick={onClose}
             className="px-3.5 py-1.5 bg-slate-900 text-white rounded-lg font-medium hover:bg-slate-800 transition-colors"
           >
             Închide
           </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// The financial indicators of a company: every company on the map filed a statement.
+const Financials: React.FC<{ company: CompanyDetails }> = ({ company }) => {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100">
+        <div className="flex items-center gap-1.5 text-blue-700 text-xs font-semibold mb-1">
+          <DollarSign className="w-3.5 h-3.5" />
+          Cifră de Afaceri
+        </div>
+        <div className="text-base font-bold text-slate-900">{formatRON(company.cifra_afaceri)}</div>
+      </div>
+
+      <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+        <div className="flex items-center gap-1.5 text-slate-700 text-xs font-semibold mb-1">
+          <Users className="w-3.5 h-3.5" />
+          Număr Salariați
+        </div>
+        <div className="text-base font-bold text-slate-900">{company.numar_salariati}</div>
+      </div>
+
+      <div className={`p-3 rounded-xl border col-span-2 ${
+        company.profit_net > 0
+          ? 'bg-emerald-50/60 border-emerald-100'
+          : company.pierdere_neta > 0
+          ? 'bg-rose-50/60 border-rose-100'
+          : 'bg-slate-50 border-slate-100'
+      }`}>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <TrendingUp className="w-3.5 h-3.5" />
+            Rezultat Financiar Net
+          </div>
+          {company.profit_net > 0 && (
+            <span className="text-xs font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded">
+              Profit: +{formatRON(company.profit_net)}
+            </span>
+          )}
+          {company.pierdere_neta > 0 && (
+            <span className="text-xs font-bold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded">
+              Pierdere: -{formatRON(company.pierdere_neta)}
+            </span>
+          )}
+          {company.profit_net === 0 && company.pierdere_neta === 0 && (
+            <span className="text-xs font-medium text-slate-500">0 RON / Echilibru</span>
+          )}
         </div>
       </div>
     </div>

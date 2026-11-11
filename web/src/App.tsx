@@ -1,13 +1,45 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { MapContainer, type MapTheme, type LayerMode } from './components/map/MapContainer';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { MapContainer, MAX_ZOOM, MIN_ZOOM } from './components/map/MapContainer';
 import { MapControls } from './components/map/MapControls';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { SearchBar } from './components/search/SearchBar';
 import { CompanyModal } from './components/modal/CompanyModal';
-import type { CountyInfo } from './lib/counties';
-import type { CompactCompanyPoint, CompanyDetails, FilterState, MapViewState } from './lib/types';
+import type { CountyInfo, SectorInfo } from './lib/counties';
+import type { CompanyDetails, FilterState, MapTheme, MapViewState, SearchResult } from './lib/types';
+import { decodeLocations, filterArgs, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
 import { supabase } from './lib/supabase';
 import { Loader2 } from 'lucide-react';
+
+// The map snapshot: every location with companies and the totals, gzipped JSON in the format
+// of decodeLocations, uploaded to Supabase Storage by the pipeline's snapshot stage.
+const SNAPSHOT_URL =
+  import.meta.env.VITE_SNAPSHOT_URL ||
+  supabase.storage.from('snapshots').getPublicUrl('snapshot.json.gz').data.publicUrl;
+
+// readSnapshot parses the snapshot whether it is served with Content-Encoding: gzip
+// (the browser has already decompressed it) or as a plain .gz file, as Storage does.
+async function readSnapshot(res: Response): Promise<LocationsWire> {
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).json();
+}
+
+// How long the filter must stay unchanged before the matching locations are fetched.
+const FILTER_DELAY_MS = 250;
+
+// Hovering a location loads up to this many of its companies: all of them at most
+// locations, so that clicking there needs no second request.
+const PREVIEW_LIMIT = 25;
+// Clicking a location loads up to this many of its companies.
+const LOCATION_LIMIT = 250;
+// The location cache is emptied when it holds more entries than this.
+const LOCATION_CACHE_SIZE = 1000;
+
+// The zoom a found company is shown at.
+const COMPANY_ZOOM = 16;
 
 const INITIAL_VIEW_STATE: MapViewState = {
   longitude: 24.9668,
@@ -17,6 +49,11 @@ const INITIAL_VIEW_STATE: MapViewState = {
   bearing: 0,
 };
 
+// The view centred on a point, facing north.
+function viewAt(longitude: number, latitude: number, zoom: number): MapViewState {
+  return { longitude, latitude, zoom, pitch: 0, bearing: 0 };
+}
+
 const DEFAULT_FILTERS: FilterState = {
   judet: 'ALL',
   localitate: '',
@@ -25,51 +62,83 @@ const DEFAULT_FILTERS: FilterState = {
   caenDivision: '',
   caenCode: '',
   legalForms: [],
-  hasFinancialsOnly: false,
   minTurnover: 0,
-  maxTurnover: 0,
-  minEmployees: 0,
-  maxEmployees: 0,
+  employeeRange: 'ALL',
   profitOnly: false,
   lossOnly: false,
 };
 
+// The width of the map the open sidebar covers: Sidebar's w-80 sm:w-96. On screens
+// where the sidebar leaves less than MIN_VISIBLE_MAP of the map, the map ignores it.
+const SIDEBAR_WIDTH = 320;
+const SIDEBAR_WIDTH_SM = 384;
+const SM_BREAKPOINT = 640;
+const MIN_VISIBLE_MAP = 320;
+
+function sidebarInsetOf(isSidebarOpen: boolean, windowWidth: number): number {
+  if (!isSidebarOpen) return 0;
+  const width = windowWidth >= SM_BREAKPOINT ? SIDEBAR_WIDTH_SM : SIDEBAR_WIDTH;
+  return windowWidth - width >= MIN_VISIBLE_MAP ? width : 0;
+}
+
+// The search bar is SEARCH_WIDTH(_SM) wide and centred over the visible map. Where that
+// would run into the map controls (top right, MapControls' width), it moves left and,
+// down to MIN_SEARCH_WIDTH, narrows, keeping SEARCH_GAP clear of the sidebar and controls.
+const SEARCH_WIDTH = 288;
+const SEARCH_WIDTH_SM = 384;
+const MIN_SEARCH_WIDTH = 240;
+const SEARCH_GAP = 12;
+const CONTROLS_WIDTH = 173;
+const CONTROLS_OFFSET = 16;
+
+function searchPlacementOf(windowWidth: number, sidebarInset: number): { centre: number; width: number } {
+  const minLeft = sidebarInset + SEARCH_GAP;
+  const maxRight = windowWidth - CONTROLS_OFFSET - CONTROLS_WIDTH - SEARCH_GAP;
+  const preferred = windowWidth >= SM_BREAKPOINT ? SEARCH_WIDTH_SM : SEARCH_WIDTH;
+  const width = Math.max(MIN_SEARCH_WIDTH, Math.min(preferred, maxRight - minLeft));
+  const centre = (sidebarInset + windowWidth) / 2;
+  // Without room for it, the search bar keeps clear of the sidebar and covers the controls' edge.
+  return { centre: Math.max(minLeft + width / 2, Math.min(centre, maxRight - width / 2)), width };
+}
+
+function useWindowWidth(): number {
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return windowWidth;
+}
+
 export const App: React.FC = () => {
   const [viewState, setViewState] = useState<MapViewState>(INITIAL_VIEW_STATE);
-  const [points, setPoints] = useState<CompactCompanyPoint[]>([]);
-  const [activeCuis, setActiveCuis] = useState<Set<number> | null>(null);
+  const [snapshot, setSnapshot] = useState<LocationSet | null>(null);
+  const [filtered, setFiltered] = useState<LocationSet | null>(null);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
-  const [selectedEmpRange, setSelectedEmpRange] = useState<string>('ALL');
-  const [layerMode, setLayerMode] = useState<LayerMode>('hybrid');
+  // The filter as Supabase function arguments, null when nothing is filtered.
+  const activeFilter = useMemo(() => filterArgs(filters), [filters]);
+  const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
   const [mapTheme, setMapTheme] = useState<MapTheme>('voyager');
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const windowWidth = useWindowWidth();
+  const sidebarInset = sidebarInsetOf(isSidebarOpen, windowWidth);
+  const search = searchPlacementOf(windowWidth, sidebarInset);
   const [selectedCompanies, setSelectedCompanies] = useState<CompanyDetails[] | null>(null);
   const [selectedCui, setSelectedCui] = useState<number | null>(null);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [filtering, setFiltering] = useState<boolean>(false);
 
-  // 1. Initial snapshot loading from Go backend API
+  // 1. Initial snapshot loading from Supabase Storage
   useEffect(() => {
     async function loadSnapshot() {
       try {
-        setLoadingInitial(true);
-        const res = await fetch('/api/v1/snapshot', { cache: 'no-cache' });
+        const res = await fetch(SNAPSHOT_URL, { cache: 'no-cache' });
         if (res.ok) {
-          const rawData: any[][] = await res.json();
-          // Transform compact array [cui, lon, lat, caen, formaJuridica, turnover, employees]
-          const mapped: CompactCompanyPoint[] = rawData.map((row) => ({
-            cui: row[0],
-            lon: row[1],
-            lat: row[2],
-            caen: row[3] || '',
-            formaJuridica: row[4] || 'SRL',
-            turnover: row[5] || 0,
-            employees: row[6] || 0,
-          }));
-          setPoints(mapped);
+          setSnapshot(decodeLocations(await readSnapshot(res)));
         }
       } catch (err) {
-        console.error('Failed to load snapshot from API:', err);
+        console.error('Failed to load snapshot:', err);
       } finally {
         setLoadingInitial(false);
       }
@@ -78,186 +147,105 @@ export const App: React.FC = () => {
     loadSnapshot();
   }, []);
 
-  // 2. Fetch filtered CUIs whenever filters change
+  // 2. Fetch the matching locations whenever the filter changes
   useEffect(() => {
-    // If all default, show all points
-    const isDefault =
-      filters.judet === 'ALL' &&
-      !filters.localitate &&
-      filters.sector === null &&
-      filters.caenSection === 'ALL' &&
-      !filters.caenDivision &&
-      !filters.caenCode &&
-      filters.legalForms.length === 0 &&
-      !filters.hasFinancialsOnly &&
-      filters.minTurnover === 0 &&
-      selectedEmpRange === 'ALL' &&
-      !filters.profitOnly &&
-      !filters.lossOnly;
-
-    if (isDefault) {
-      setActiveCuis(null);
+    if (!activeFilter) {
+      setFiltered(null);
+      setFiltering(false);
       return;
     }
 
+    let stale = false;
     const timer = setTimeout(async () => {
       setFiltering(true);
       try {
-        const params = new URLSearchParams();
-        if (filters.judet !== 'ALL') params.set('judet', filters.judet);
-        if (filters.localitate) params.set('localitate', filters.localitate);
-        if (filters.sector !== null) params.set('sector', filters.sector.toString());
-        if (filters.caenCode) params.set('caen_code', filters.caenCode);
-        else if (filters.caenDivision) params.set('caen_division', filters.caenDivision);
-        else if (filters.caenSection !== 'ALL') params.set('caen_section', filters.caenSection);
-
-        if (filters.legalForms.length > 0) {
-          params.set('forma_juridica', filters.legalForms.join(','));
-        }
-        if (filters.hasFinancialsOnly) params.set('has_financials', 'true');
-        if (filters.minTurnover > 0) params.set('min_turnover', filters.minTurnover.toString());
-
-        // Employee brackets
-        if (selectedEmpRange === '0') {
-          params.set('min_employees', '0');
-          params.set('max_employees', '0');
-        } else if (selectedEmpRange === '1-9') {
-          params.set('min_employees', '1');
-          params.set('max_employees', '9');
-        } else if (selectedEmpRange === '10-49') {
-          params.set('min_employees', '10');
-          params.set('max_employees', '49');
-        } else if (selectedEmpRange === '50-249') {
-          params.set('min_employees', '50');
-          params.set('max_employees', '249');
-        } else if (selectedEmpRange === '250+') {
-          params.set('min_employees', '250');
-        }
-
-        if (filters.profitOnly) params.set('profit_only', 'true');
-        if (filters.lossOnly) params.set('loss_only', 'true');
-
-        const res = await fetch(`/api/v1/filter?${params.toString()}`);
-        if (res.ok) {
-          const cuis: number[] = await res.json();
-          setActiveCuis(new Set(cuis));
-        }
+        const { data, error } = await supabase.rpc('filter_companies', activeFilter);
+        if (error) throw error;
+        if (!stale) setFiltered(decodeLocations(data));
       } catch (err) {
         console.error('Filter error:', err);
       } finally {
-        setFiltering(false);
+        if (!stale) setFiltering(false);
       }
-    }, 250);
+    }, FILTER_DELAY_MS);
 
-    return () => clearTimeout(timer);
-  }, [filters, selectedEmpRange]);
-
-  // Aggregate statistics for active/filtered companies
-  const { totalFilteredCount, totalTurnoverFiltered, totalEmployeesFiltered } = useMemo(() => {
-    let count = 0;
-    let turnover = 0;
-    let employees = 0;
-
-    for (const p of points) {
-      if (!activeCuis || activeCuis.has(p.cui)) {
-        count++;
-        turnover += p.turnover;
-        employees += p.employees;
-      }
-    }
-
-    return {
-      totalFilteredCount: count,
-      totalTurnoverFiltered: turnover,
-      totalEmployeesFiltered: employees,
+    return () => {
+      stale = true;
+      clearTimeout(timer);
     };
-  }, [points, activeCuis]);
+  }, [activeFilter]);
 
-  // Map Click handler - fetch all companies at this location directly from Supabase
-  const handlePointClick = useCallback(async (lat: number, lon: number, cui: number) => {
+  // What the map shows, and the sidebar totals: the filter's result, or everything.
+  const shown = (activeFilter && filtered) || snapshot;
+  const totalFilteredCount = shown?.companies ?? 0;
+  const totalTurnoverFiltered = shown?.turnover ?? 0;
+  const totalEmployeesFiltered = shown?.employees ?? 0;
+
+  // The companies at a location that match the filter, largest turnover first. full loads
+  // all of them (up to LOCATION_LIMIT), otherwise PREVIEW_LIMIT; results are cached per location and
+  // filter.
+  const locationCache = useRef(new Map<string, { companies: CompanyDetails[]; complete: boolean }>());
+  const fetchLocation = useCallback(async (location: MapLocation, full: boolean): Promise<CompanyDetails[]> => {
+    const cacheKey = `${location.key}|${JSON.stringify(activeFilter)}`;
+    const cached = locationCache.current.get(cacheKey);
+    if (cached && (cached.complete || !full)) return cached.companies;
+
+    const limit = full ? LOCATION_LIMIT : PREVIEW_LIMIT;
+    const { data, error } = await supabase.rpc('businesses_at_location', {
+      p_lat: location.lat,
+      p_lon: location.lon,
+      p_limit: limit,
+      ...activeFilter,
+    });
+    if (error) throw error;
+    const companies = (data ?? []) as CompanyDetails[];
+    if (locationCache.current.size > LOCATION_CACHE_SIZE) locationCache.current.clear();
+    locationCache.current.set(cacheKey, { companies, complete: full || companies.length < limit });
+    return companies;
+  }, [activeFilter]);
+
+  const loadPreview = useCallback((location: MapLocation) => fetchLocation(location, false), [fetchLocation]);
+
+  // Map Click handler - the companies at this location that match the filter
+  const handlePointClick = useCallback(async (location: MapLocation) => {
     try {
-      const { data, error } = await supabase.rpc('businesses_at_location', {
-        p_cui: cui,
-        p_lat: lat,
-        p_lon: lon,
-      });
-
-      if (!error && data && data.length > 0) {
-        let companiesList = data as CompanyDetails[];
-        if (activeCuis) {
-          const matching = companiesList.filter((c) => activeCuis.has(c.cui));
-          if (matching.length > 0) {
-            companiesList = matching;
-          }
-        }
-        setSelectedCompanies(companiesList);
+      const companies = await fetchLocation(location, true);
+      if (companies.length > 0) {
+        setSelectedCompanies(companies);
         setSelectedCui(null); // Map click: always start at index 0 (top company by turnover)
       }
     } catch (err) {
       console.error('Error fetching point details from Supabase:', err);
     }
-  }, [activeCuis]);
+  }, [fetchLocation]);
 
-  // Search selection handler - fetch company details directly from Supabase
-  const handleSearchSelect = useCallback(async (cui: number) => {
+  // Search selection handler - fly to the company and show the companies at its location
+  const handleSearchSelect = useCallback(async (company: SearchResult) => {
     try {
-      // Find point in loaded set for coordinates
-      const p = points.find((pt) => pt.cui === cui);
-      if (p) {
-        setViewState({
-          longitude: p.lon,
-          latitude: p.lat,
-          zoom: 16,
-          pitch: 0,
-          bearing: 0,
-        });
+      if (company.lat !== 0 && company.lon !== 0) {
+        setViewState(viewAt(company.lon, company.lat, COMPANY_ZOOM));
       }
 
-      // Query companies directly from Supabase
-      const { data, error } = await supabase.rpc('businesses_at_location', {
-        p_cui: cui,
-        p_lat: p ? p.lat : 0,
-        p_lon: p ? p.lon : 0,
-      });
-
+      const { data, error } = await supabase.rpc('businesses_at_location', { p_cui: company.cui });
       if (!error && data && data.length > 0) {
         setSelectedCompanies(data as CompanyDetails[]);
-        setSelectedCui(cui);
+        setSelectedCui(company.cui);
       }
     } catch (err) {
       console.error('Search select error from Supabase:', err);
     }
-  }, [points]);
-
-
-  // County select & fly-to
-  const handleCountySelect = useCallback((county: CountyInfo | null) => {
-    if (!county) {
-      setFilters((prev) => ({ ...prev, judet: 'ALL' }));
-      setViewState(INITIAL_VIEW_STATE);
-    } else {
-      setFilters((prev) => ({ ...prev, judet: county.name }));
-      setViewState({
-        longitude: county.lon,
-        latitude: county.lat,
-        zoom: county.zoom,
-        pitch: 0,
-        bearing: 0,
-      });
-    }
   }, []);
 
-  // CSV Export
-  const handleExportCsv = useCallback(() => {
-    const params = new URLSearchParams();
-    if (filters.judet !== 'ALL') params.set('judet', filters.judet);
-    if (filters.localitate) params.set('localitate', filters.localitate);
-    if (filters.caenCode) params.set('caen_code', filters.caenCode);
-    else if (filters.caenDivision) params.set('caen_division', filters.caenDivision);
-    if (filters.legalForms.length > 0) params.set('forma_juridica', filters.legalForms.join(','));
+  const updateFilters = useCallback((patch: Partial<FilterState>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+  }, []);
 
-    window.open(`/api/v1/export?${params.toString()}`, '_blank');
-  }, [filters]);
+  // County (or Bucharest sector) select & fly-to. A county without a sector clears the sector.
+  const handleCountySelect = useCallback((county: CountyInfo | null, sector: SectorInfo | null = null) => {
+    setFilters((prev) => ({ ...prev, judet: county?.name ?? 'ALL', sector: sector?.sector ?? null }));
+    const place = sector ?? county;
+    setViewState(place ? viewAt(place.lon, place.lat, place.zoom) : INITIAL_VIEW_STATE);
+  }, []);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden select-none bg-slate-900">
@@ -265,26 +253,31 @@ export const App: React.FC = () => {
       <MapContainer
         viewState={viewState}
         onViewStateChange={setViewState}
-        points={points}
-        activeCuis={activeCuis}
-        layerMode={layerMode}
+        leftInset={sidebarInset}
+        locations={shown?.locations ?? []}
+        isFiltered={activeFilter !== null && filtered !== null}
+        showHeatmap={showHeatmap}
         mapTheme={mapTheme}
         onPointClick={handlePointClick}
+        loadPreview={loadPreview}
       />
 
-      {/* Floating Search Bar (Top Center) */}
-      <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-30">
+      {/* Floating Search Bar, centred over the part of the map the sidebar leaves visible */}
+      <div
+        className="fixed top-4 transform -translate-x-1/2 z-30"
+        style={{ left: search.centre, width: search.width }}
+      >
         <SearchBar onSelectCompany={handleSearchSelect} />
       </div>
 
       {/* Map Controls (Top Right) */}
       <MapControls
-        layerMode={layerMode}
-        onLayerModeChange={setLayerMode}
+        showHeatmap={showHeatmap}
+        onShowHeatmapChange={setShowHeatmap}
         mapTheme={mapTheme}
         onMapThemeChange={setMapTheme}
-        onZoomIn={() => setViewState((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 1, 18) }))}
-        onZoomOut={() => setViewState((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 1, 4) }))}
+        onZoomIn={() => setViewState((prev) => ({ ...prev, zoom: Math.min(prev.zoom + 1, MAX_ZOOM) }))}
+        onZoomOut={() => setViewState((prev) => ({ ...prev, zoom: Math.max(prev.zoom - 1, MIN_ZOOM) }))}
         onResetView={() => setViewState(INITIAL_VIEW_STATE)}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         isSidebarOpen={isSidebarOpen}
@@ -294,37 +287,22 @@ export const App: React.FC = () => {
       <Sidebar
         isOpen={isSidebarOpen}
         filters={filters}
-        selectedEmpRange={selectedEmpRange}
         totalFilteredCount={totalFilteredCount}
         totalTurnoverFiltered={totalTurnoverFiltered}
         totalEmployeesFiltered={totalEmployeesFiltered}
+        onFiltersChange={updateFilters}
         onCountySelect={handleCountySelect}
-        onLocalitateChange={(loc) => setFilters((prev) => ({ ...prev, localitate: loc }))}
-        onSectorChange={(sec) => setFilters((prev) => ({ ...prev, sector: sec }))}
-        onSectionChange={(sec) => setFilters((prev) => ({ ...prev, caenSection: sec }))}
-        onDivisionChange={(div) => setFilters((prev) => ({ ...prev, caenDivision: div }))}
-        onCodeChange={(code) => setFilters((prev) => ({ ...prev, caenCode: code }))}
-        onLegalFormsChange={(forms) => setFilters((prev) => ({ ...prev, legalForms: forms }))}
-        onHasFinancialsToggle={(val) => setFilters((prev) => ({ ...prev, hasFinancialsOnly: val }))}
-        onMinTurnoverChange={(val) => setFilters((prev) => ({ ...prev, minTurnover: val }))}
-        onEmpRangeChange={setSelectedEmpRange}
-        onProfitOnlyToggle={(val) => setFilters((prev) => ({ ...prev, profitOnly: val, lossOnly: val ? false : prev.lossOnly }))}
-        onLossOnlyToggle={(val) => setFilters((prev) => ({ ...prev, lossOnly: val, profitOnly: val ? false : prev.profitOnly }))}
-        onResetFilters={() => {
-          setFilters(DEFAULT_FILTERS);
-          setSelectedEmpRange('ALL');
-        }}
-        onExportCsv={handleExportCsv}
+        onResetFilters={() => setFilters(DEFAULT_FILTERS)}
       />
 
       {/* Detail Modal */}
-      <CompanyModal 
-        companies={selectedCompanies} 
-        selectedCui={selectedCui} 
-        onClose={() => { 
-          setSelectedCompanies(null); 
-          setSelectedCui(null); 
-        }} 
+      <CompanyModal
+        companies={selectedCompanies}
+        selectedCui={selectedCui}
+        onClose={() => {
+          setSelectedCompanies(null);
+          setSelectedCui(null);
+        }}
       />
 
       {/* Initial Loading Screen */}
