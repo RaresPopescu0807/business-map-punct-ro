@@ -1,19 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Map as GlMap, useControl } from 'react-map-gl/maplibre';
-import { MapLibreOverlay, type MapLibreOverlayProps } from '@deck.gl/maplibre';
-import { ScatterplotLayer } from '@deck.gl/layers';
-import { HeatmapLayer } from '@deck.gl/aggregation-layers';
-import type { PickingInfo } from '@deck.gl/core';
+import { Layer, Map as GlMap, Source, type MapLayerMouseEvent, type MapStyleDataEvent } from 'react-map-gl/maplibre';
 import * as maplibregl from 'maplibre-gl';
+import type { AttributionControlOptions } from 'maplibre-gl';
+import type { Feature, FeatureCollection } from 'geojson';
 import type { CompanyDetails, MapTheme, MapViewState } from '../../lib/types';
 import type { MapLocation } from '../../lib/locations';
+import { buildMapData, pickLocation } from '../../lib/density';
 import {
-  getDensityColor,
-  calculatePointRadius,
-  calculateHeatmapOpacity,
-  HEATMAP_COLOR_RANGE_LIGHT,
-  HEATMAP_COLOR_RANGE_DARK,
-} from '../../lib/colors';
+  DENSITY_CLASSES,
+  HEAT_FILTER,
+  HEAT_MAX_ZOOM,
+  POINTS_FILTER,
+  heatGradient,
+  heatPaint,
+  heatPartAt,
+  hoverPaint,
+  legendRadius,
+  pointColor,
+  pointRadiusAt,
+  pointsPaint,
+  sparseness,
+} from '../../lib/mapLayers';
+import { latOf, lonOf, mercatorX, mercatorY, worldSize } from '../../lib/mercator';
 import { formatRON } from '../../lib/format';
 import { useMapStyle } from '../../lib/mapStyles';
 
@@ -25,7 +33,7 @@ interface MapContainerProps {
   /** The locations to draw: all of them, or those matching the filter with their matching count. */
   locations: MapLocation[];
   isFiltered: boolean;
-  /** Whether the density heatmap is drawn under the points (it fades out as the map zooms in). */
+  /** Whether the density heat is drawn with the points (it fades out as the map zooms in). */
   showHeatmap: boolean;
   mapTheme?: MapTheme;
   onPointClick: (location: MapLocation) => void;
@@ -36,23 +44,25 @@ interface MapContainerProps {
 // How long the pointer must rest on a location before its companies are loaded.
 const HOVER_DELAY_MS = 250;
 
-// The map stays on Romania: zooming out stops at about the country with its neighbours'
-// borders, and panning stops once Romania's border is BORDER_MARGIN_PX inside the edge of
-// the uncovered map. When the whole country fits, it stays centred.
+// The map stays on Romania: zooming out stops once the whole country fits the uncovered
+// map with BORDER_MARGIN_PX around it, and panning stops once Romania's border is that far
+// inside its edge. When the whole country fits, it stays centred. MIN_ZOOM is the floor
+// for small screens, where the country is wider than the map.
 export const MIN_ZOOM = 6;
 export const MAX_ZOOM = 18;
 const ROMANIA_BOUNDS = { west: 20.26, east: 29.76, south: 43.62, north: 48.27 };
-const BORDER_MARGIN_PX = 60;
-// MapLibre's world size in pixels at zoom 0.
-const TILE_SIZE = 512;
+const BORDER_MARGIN_PX = 24;
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
-// Web Mercator coordinates in [0, 1], y growing southwards, and back.
-const mercatorX = (lon: number) => (lon + 180) / 360;
-const mercatorY = (lat: number) => (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2;
-const lonOf = (x: number) => x * 360 - 180;
-const latOf = (y: number) => (360 / Math.PI) * Math.atan(Math.exp(Math.PI * (1 - 2 * y))) - 90;
+// The least zoom at which the whole of Romania, with its margin, fills a visible map of
+// width x height pixels.
+function fitZoom(width: number, height: number): number {
+  const spanX = (mercatorX(ROMANIA_BOUNDS.east) - mercatorX(ROMANIA_BOUNDS.west)) * worldSize(0);
+  const spanY = (mercatorY(ROMANIA_BOUNDS.south) - mercatorY(ROMANIA_BOUNDS.north)) * worldSize(0);
+  const scale = Math.min((width - 2 * BORDER_MARGIN_PX) / spanX, (height - 2 * BORDER_MARGIN_PX) / spanY);
+  return clamp(Math.log2(Math.max(scale, 1e-9)), MIN_ZOOM, MAX_ZOOM);
+}
 
 // The centre coordinate within [min, max] that keeps a view of halfSpan within the bounds,
 // or the middle of the bounds when the view is wider than they are.
@@ -64,39 +74,61 @@ function clampCentre(centre: number, min: number, max: number, halfSpan: number)
 
 // The view moved back onto Romania, for a visible map of width x height pixels.
 function keepOnRomania(vs: MapViewState, width: number, height: number): MapViewState {
-  const zoom = clamp(vs.zoom, MIN_ZOOM, MAX_ZOOM);
-  if (width <= 0 || height <= 0) return { ...vs, zoom };
+  if (width <= 0 || height <= 0) return { ...vs, zoom: clamp(vs.zoom, MIN_ZOOM, MAX_ZOOM) };
+  const zoom = clamp(vs.zoom, fitZoom(width, height), MAX_ZOOM);
 
-  const worldSize = TILE_SIZE * 2 ** zoom;
-  const margin = BORDER_MARGIN_PX / worldSize;
+  const size = worldSize(zoom);
+  const margin = BORDER_MARGIN_PX / size;
   const x = clampCentre(
     mercatorX(vs.longitude),
     mercatorX(ROMANIA_BOUNDS.west) - margin,
     mercatorX(ROMANIA_BOUNDS.east) + margin,
-    width / 2 / worldSize,
+    width / 2 / size,
   );
   const y = clampCentre(
     mercatorY(vs.latitude),
     mercatorY(ROMANIA_BOUNDS.north) - margin,
     mercatorY(ROMANIA_BOUNDS.south) + margin,
-    height / 2 / worldSize,
+    height / 2 / size,
   );
   return { ...vs, zoom, longitude: lonOf(x), latitude: latOf(y) };
 }
 
-// The density legend: one dot per number of companies, its size and its colour on light
-// and dark basemaps.
-const DENSITY_LEGEND = [
-  { label: '1', size: 'w-2 h-2', light: 'bg-blue-400/60', dark: 'bg-sky-400/60' },
-  { label: '2-4', size: 'w-2.5 h-2.5', light: 'bg-blue-600', dark: 'bg-sky-400' },
-  { label: '5-9', size: 'w-3 h-3', light: 'bg-blue-800', dark: 'bg-sky-300' },
-  { label: '10+', size: 'w-3.5 h-3.5', light: 'bg-slate-900', dark: 'bg-white' },
-];
+// The companies' source and layers.
+const SOURCE_ID = 'companies';
+const HEAT_UNDER_LAYER_ID = 'companies-heat-under';
+const HEAT_OVER_LAYER_ID = 'companies-heat-over';
+const POINTS_LAYER_ID = 'companies-points';
+const HOVER_ID = 'companies-hover';
 
-function DeckGLOverlay(props: MapLibreOverlayProps) {
-  const overlay = useControl<MapLibreOverlay>(() => new MapLibreOverlay(props));
-  overlay.setProps(props);
-  return null;
+// The source's tiles stop at this zoom and are stretched beyond it, where they are still
+// precise to a fraction of a pixel.
+const SOURCE_MAX_ZOOM = 15;
+
+// Where the companies go among the basemap's layers (the layer each is drawn before): the
+// heat that lies under the points also under the roads, which stay readable over it, and
+// the points (and the heat over them) over everything but the names of places and streets.
+const HEAT_BEFORE = 'tunnel_service_case';
+const POINTS_BEFORE = 'watername_ocean';
+
+// A point answers the pointer from PICK_SLOP pixels around it, and as if it were at least
+// MIN_PICK_RADIUS large: far out the points are specks, too small to aim at.
+const MIN_PICK_RADIUS = 2.5;
+const PICK_SLOP = 3;
+
+const NO_FEATURES: FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+// The credits of the map's data (OpenStreetMap, CARTO, Mapterhorn): MapLibre gathers them
+// from the style's sources and shows them bottom right, as a line under the legend on wide
+// maps and behind an (i) button on narrow ones. Their looks are in index.css.
+const CREDITS: AttributionControlOptions = {};
+
+// The credits' links open in a new tab, so that following one does not close the map.
+function openCreditInNewTab(evt: React.MouseEvent) {
+  const link = (evt.target as Element).closest<HTMLAnchorElement>('.maplibregl-ctrl-attrib a');
+  if (!link) return;
+  evt.preventDefault();
+  window.open(link.href, '_blank', 'noopener');
 }
 
 export const MapContainer: React.FC<MapContainerProps> = ({
@@ -138,15 +170,14 @@ export const MapContainer: React.FC<MapContainerProps> = ({
     setPreview(null);
   }, [loadPreview]);
 
-  const handleHover = useCallback((info: PickingInfo) => {
-    const location = info.object as MapLocation | undefined;
+  const handleHover = useCallback((location: MapLocation | null, x = 0, y = 0) => {
     if (!location) {
       hoveredKey.current = null;
       window.clearTimeout(hoverTimer.current);
       setHover(null);
       return;
     }
-    setHover({ location, x: info.x, y: info.y });
+    setHover({ location, x, y });
     if (hoveredKey.current === location.key) return;
     hoveredKey.current = location.key;
     window.clearTimeout(hoverTimer.current);
@@ -163,82 +194,128 @@ export const MapContainer: React.FC<MapContainerProps> = ({
 
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
 
-  // Deck.gl layers: the heatmap in the background (when shown) and the points in the foreground
-  const layers = useMemo(() => {
-    const deckLayers = [];
+  // What the map draws of the locations, and how: see lib/density and lib/mapLayers.
+  const mapData = useMemo(() => buildMapData(locations), [locations]);
+  const sparse = sparseness(mapData.count);
+  const [heatUnder, heatOver] = useMemo(
+    () => [
+      heatPaint(mapTheme, mapData.scales, 'under', sparse, showHeatmap),
+      heatPaint(mapTheme, mapData.scales, 'over', sparse, showHeatmap),
+    ],
+    [mapTheme, mapData, sparse, showHeatmap],
+  );
+  const points = useMemo(() => pointsPaint(mapTheme, sparse), [mapTheme, sparse]);
+  const hovered = useMemo(() => hoverPaint(mapTheme, sparse), [mapTheme, sparse]);
 
-    // 1. Heatmap layer (when shown, and fading out as the map zooms in)
-    if (showHeatmap) {
-      const heatmapOpacity = calculateHeatmapOpacity(viewState.zoom);
-      if (heatmapOpacity > 0.01) {
-        deckLayers.push(
-          new HeatmapLayer({
-            id: 'business-heatmap',
-            data: locations,
-            getPosition: (d: MapLocation) => [d.lon, d.lat],
-            getWeight: (d: MapLocation) => d.n, // Represents density of companies
-            radiusPixels: 40, // Expanded radius to create broad, smooth heat zones
-            intensity: 1.5,   // Higher intensity for vibrant coloration
-            threshold: 0.03,  // Smooth edges with wider coverage
-            colorRange: isDark ? HEATMAP_COLOR_RANGE_DARK : HEATMAP_COLOR_RANGE_LIGHT,
-            opacity: heatmapOpacity,
-          })
-        );
-      }
-    }
-
-    // 2. Scatterplot layer (always rendered on top, always pickable and clickable)
-    deckLayers.push(
-      new ScatterplotLayer({
-        id: 'business-points',
-        data: locations,
-        getPosition: (d: MapLocation) => [d.lon, d.lat],
-        getFillColor: (d: MapLocation) => getDensityColor(d.n, mapTheme),
-        updateTriggers: {
-          getFillColor: [mapTheme],
-        },
-        getRadius: calculatePointRadius(viewState.zoom),
-        radiusMinPixels: 1,
-        radiusMaxPixels: 4,
-        pickable: true,
-        autoHighlight: true,
-        highlightColor: isDark ? [255, 255, 255, 240] : [15, 23, 42, 220],
-        onHover: handleHover,
-        onClick: (info) => {
-          if (info.object) {
-            onPointClick(info.object as MapLocation);
-          }
-        },
-      })
+  // The location under the pointer.
+  const locationAt = useCallback((evt: MapLayerMouseEvent) => {
+    const zoom = evt.target.getZoom();
+    return pickLocation(
+      mapData.pick,
+      mercatorX(evt.lngLat.lng),
+      mercatorY(evt.lngLat.lat),
+      zoom,
+      pointRadiusAt(zoom, sparse),
+      MIN_PICK_RADIUS,
+      PICK_SLOP,
     );
+  }, [mapData, sparse]);
 
-    return deckLayers;
-  }, [locations, showHeatmap, viewState.zoom, mapTheme, isDark, onPointClick, handleHover]);
+  // The basemap layers the companies are drawn before, once the map's style has them: until
+  // it does (and if a style lacks them), the companies go on top.
+  const [before, setBefore] = useState<{ heat?: string; points?: string }>({});
+  const findBasemapLayers = useCallback((evt: MapStyleDataEvent) => {
+    const heat = evt.target.getLayer(HEAT_BEFORE) ? HEAT_BEFORE : undefined;
+    const points = evt.target.getLayer(POINTS_BEFORE) ? POINTS_BEFORE : undefined;
+    setBefore((prev) => (prev.heat === heat && prev.points === points ? prev : { heat, points }));
+  }, []);
+
+  // The hovered location, for the layer that highlights it.
+  const hoveredLocation = hover?.location;
+  const hoverData = useMemo((): Feature | FeatureCollection => {
+    if (!hoveredLocation) return NO_FEATURES;
+    return {
+      type: 'Feature',
+      properties: { n: hoveredLocation.n },
+      geometry: { type: 'Point', coordinates: [hoveredLocation.lon, hoveredLocation.lat] },
+    };
+  }, [hoveredLocation]);
 
   const top = hover && preview?.key === hover.location.key ? preview.companies[0] : undefined;
 
   // Programmatic views (zoom buttons, county fly-to) are kept on Romania too, not just gestures.
   const visibleWidth = size.width - leftInset;
   const shownView = keepOnRomania(viewState, visibleWidth, size.height);
+  const minZoom = size.height > 0 && visibleWidth > 0 ? fitZoom(visibleWidth, size.height) : MIN_ZOOM;
+
+  // A view that had to be moved back (a zoom-out button press past the limit, a resize)
+  // is handed back, so that the next step starts from what is shown.
+  const viewMoved =
+    Math.abs(shownView.zoom - viewState.zoom) > 1e-6 ||
+    Math.abs(shownView.longitude - viewState.longitude) > 1e-9 ||
+    Math.abs(shownView.latitude - viewState.latitude) > 1e-9;
+  useEffect(() => {
+    if (viewMoved) onViewStateChange(shownView);
+  });
 
   return (
-    <div ref={containerRef} className="relative w-full h-full">
+    <div
+      ref={containerRef}
+      className={`relative w-full h-full ${isDark ? 'map-dark' : ''}`}
+      onClickCapture={openCreditInNewTab}
+    >
       <GlMap
         mapLib={maplibregl}
         {...shownView}
         padding={{ top: 0, bottom: 0, left: leftInset, right: 0 }}
-        onMove={(evt) => onViewStateChange(keepOnRomania(evt.viewState, visibleWidth, size.height))}
-        minZoom={MIN_ZOOM}
+        onMove={(evt) => {
+          // The pointer no longer points at what it did.
+          handleHover(null);
+          onViewStateChange(keepOnRomania(evt.viewState, visibleWidth, size.height));
+        }}
+        onMouseMove={(evt) => handleHover(locationAt(evt), evt.point.x, evt.point.y)}
+        onMouseOut={() => handleHover(null)}
+        onClick={(evt) => {
+          const location = locationAt(evt);
+          if (location) onPointClick(location);
+        }}
+        cursor={hover ? 'pointer' : 'default'}
+        minZoom={minZoom}
         maxZoom={MAX_ZOOM}
         renderWorldCopies={false}
         mapStyle={mapStyle}
         style={{ width: '100%', height: '100%' }}
-        attributionControl={false}
+        attributionControl={CREDITS}
+        onStyleData={findBasemapLayers}
       >
-        <DeckGLOverlay
-          layers={layers}
-          getCursor={({ isHovering }: { isHovering: boolean }) => (isHovering ? 'pointer' : 'default')}
-        />
+        <Source id={SOURCE_ID} type="geojson" data={mapData.geojson} maxzoom={SOURCE_MAX_ZOOM} buffer={0} tolerance={0}>
+          <Layer
+            id={HEAT_UNDER_LAYER_ID}
+            type="heatmap"
+            filter={HEAT_FILTER}
+            maxzoom={HEAT_MAX_ZOOM}
+            paint={heatUnder}
+            beforeId={before.heat}
+          />
+          <Layer
+            id={POINTS_LAYER_ID}
+            type="circle"
+            filter={POINTS_FILTER}
+            paint={points}
+            beforeId={before.points}
+          />
+          <Layer
+            id={HEAT_OVER_LAYER_ID}
+            type="heatmap"
+            filter={HEAT_FILTER}
+            maxzoom={HEAT_MAX_ZOOM}
+            paint={heatOver}
+            beforeId={before.points}
+          />
+        </Source>
+        <Source id={HOVER_ID} type="geojson" data={hoverData}>
+          <Layer id={HOVER_ID} type="circle" paint={hovered} beforeId={before.points} />
+        </Source>
       </GlMap>
 
       {hover && (
@@ -272,15 +349,33 @@ export const MapContainer: React.FC<MapContainerProps> = ({
         </div>
       )}
 
-      {/* Density legend */}
-      <div className="absolute bottom-6 right-4 z-20 hidden sm:flex items-center gap-3 px-3 py-1.5 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-lg text-[11px] text-slate-600 dark:text-slate-300 pointer-events-auto">
-        <span className="font-semibold text-slate-700 dark:text-slate-200">Firme / punct:</span>
-        {DENSITY_LEGEND.map((entry) => (
-          <div key={entry.label} className="flex items-center gap-1.5">
-            <span className={`${entry.size} rounded-full inline-block ${isDark ? entry.dark : entry.light}`} />
-            <span>{entry.label}</span>
+      {/* Legend: the heat's scale while there is heat, and the points' classes. It stands
+          clear of the map's credits below it. */}
+      <div
+        className={`absolute bottom-9 right-4 z-20 hidden sm:flex items-center gap-4 px-3 py-2 backdrop-blur-md rounded-xl border shadow-lg text-[11px] pointer-events-auto ${
+          isDark ? 'bg-slate-900/90 border-slate-800 text-slate-300' : 'bg-white/90 border-slate-200/80 text-slate-600'
+        }`}
+      >
+        {showHeatmap && shownView.zoom < HEAT_MAX_ZOOM && (
+          <div className="flex items-center gap-1.5">
+            <span className={`font-semibold mr-0.5 ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>Densitate:</span>
+            <span>mică</span>
+            <span className="h-2 w-16 rounded-full" style={{ background: heatGradient(mapTheme, heatPartAt(shownView.zoom, sparse)) }} />
+            <span>mare</span>
           </div>
-        ))}
+        )}
+        <div className="flex items-center gap-2.5">
+          <span className={`font-semibold ${isDark ? 'text-slate-200' : 'text-slate-700'}`}>Firme / punct:</span>
+          {DENSITY_CLASSES.map(({ from, label }) => (
+            <div key={label} className="flex items-center gap-1.5">
+              <span
+                className="rounded-full inline-block"
+                style={{ width: 2 * legendRadius(from), height: 2 * legendRadius(from), background: pointColor(mapTheme, from) }}
+              />
+              <span>{label}</span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

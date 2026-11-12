@@ -249,7 +249,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="relative w-screen h-screen overflow-hidden select-none bg-slate-900">
-      {/* MapLibre + DeckGL Map */}
+      {/* The map, with the companies' heat and points */}
       <MapContainer
         viewState={viewState}
         onViewStateChange={setViewState}
