@@ -34,7 +34,7 @@ type Locality struct {
 var localityPartDesignations = newSynonyms(map[string][]string{
 	"settlement": {"sat", "satul", "loc", "localitatea"},
 	"comuna":     {"comuna", "com"},
-	"oras":       {"oras", "orasul"},
+	"oras":       {"oras", "orasul", "ors"}, // "Orş." is ANAF's
 	"municipiu":  {"municipiul", "mun"},
 })
 

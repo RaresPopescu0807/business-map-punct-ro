@@ -1,14 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X, Building2, MapPin, Calendar, TrendingUp, Users, DollarSign,
-  FileText, ChevronLeft, ChevronRight, ChevronDown
+  FileText, ChevronLeft, ChevronRight, ChevronDown, Landmark, ShieldCheck, type LucideIcon
 } from 'lucide-react';
 
-import type { CompanyDetails } from '../../lib/types';
+import { ANAF_FLAGS, type CompanyDetails } from '../../lib/types';
 import { formatRON } from '../../lib/format';
 
 // Legal forms of self-employed people, whose badge has its own colour.
 const INDEPENDENT_FORMS = ['PFA', 'II', 'IF', 'PF'];
+
+// The badge of ANAF's status, the most serious first; null without ANAF.
+function anafStatus(flags: number): { label: string; badge: string; dot: string } | null {
+  if (!(flags & ANAF_FLAGS.found)) return null;
+  const warning = { badge: 'bg-amber-500/20 text-amber-200 border-amber-500/30', dot: 'bg-amber-400' };
+  if (flags & ANAF_FLAGS.struckOff) return { label: 'Radiată', badge: 'bg-rose-500/20 text-rose-200 border-rose-500/30', dot: 'bg-rose-400' };
+  if (flags & ANAF_FLAGS.inactive) return { label: 'Inactiv fiscal', ...warning };
+  if (flags & ANAF_FLAGS.suspended) return { label: 'Activitate suspendată', ...warning };
+  if (flags & ANAF_FLAGS.windingUp) return { label: 'În dizolvare', ...warning };
+  return { label: 'Activă', badge: 'bg-white/10 text-slate-200 border-white/15', dot: 'bg-emerald-400' };
+}
 
 // The index step places from index in a list of count, wrapping around at both ends.
 function wrapIndex(index: number, step: number, count: number): number {
@@ -70,6 +81,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
 
   const company = companies[currentIndex] || companies[0];
   const isIndependent = INDEPENDENT_FORMS.includes(company.forma_juridica.toUpperCase());
+  const status = anafStatus(company.anaf_flags);
   const hasMultiple = companies.length > 1;
 
   const step = (e: React.MouseEvent, delta: number) => {
@@ -172,12 +184,18 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         {/* Header */}
         <div className="flex-shrink-0 p-5 sm:p-6 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-start justify-between min-h-[96px]">
           <div className="space-y-1.5 pr-6 flex-1 min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
               <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${
                 isIndependent ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
               }`}>
                 {company.forma_juridica}
               </span>
+              {status && (
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-semibold rounded-full border ${status.badge}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${status.dot}`} />
+                  {status.label}
+                </span>
+              )}
               <span className="text-xs text-slate-400 font-mono">CUI: {company.cui}</span>
             </div>
             <h2 className="text-lg font-bold leading-snug tracking-tight text-white line-clamp-2" title={company.denumire}>
@@ -196,45 +214,43 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         <div className="p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto text-slate-700 text-sm overscroll-contain">
           {/* Address & Registration */}
           <div className="grid grid-cols-1 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <div className="flex items-start gap-2.5">
-              <MapPin className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
-              <div>
-                <span className="text-xs text-slate-500 block font-medium">Adresă Sediu</span>
-                <span className="font-medium text-slate-800">{company.adresa_completa || `${company.localitate}, Jud. ${company.judet}`}</span>
-              </div>
-            </div>
+            <Detail icon={MapPin} label="Adresă Sediu">
+              <span className="font-medium text-slate-800">{company.adresa_completa || `${company.localitate}, Jud. ${company.judet}`}</span>
+            </Detail>
+
+            {company.domiciliu_fiscal && (
+              <Detail icon={Landmark} label="Domiciliu Fiscal">
+                <span className="font-medium text-slate-800">{company.domiciliu_fiscal}</span>
+                {(company.anaf_flags & ANAF_FLAGS.placedAtFiscalDomicile) !== 0 && (
+                  <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-brand-700">
+                    <MapPin className="w-3 h-3" />
+                    Poziționată pe hartă după domiciliul fiscal
+                  </span>
+                )}
+              </Detail>
+            )}
 
             <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
-              <div className="flex items-start gap-2.5">
-                <Building2 className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
-                <div>
-                  <span className="text-xs text-slate-500 block font-medium">Nr. Înregistrare</span>
-                  <span className="font-semibold text-slate-800">{company.nr_reg_com || 'N/A'}</span>
-                </div>
-              </div>
+              <Detail icon={Building2} label="Nr. Înregistrare">
+                <span className="font-semibold text-slate-800">{company.nr_reg_com || 'N/A'}</span>
+              </Detail>
               {company.data_inmatriculare && (
-                <div className="flex items-start gap-2.5">
-                  <Calendar className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-xs text-slate-500 block font-medium">Dată Înființare</span>
-                    <span className="font-semibold text-slate-800">
-                      {new Date(company.data_inmatriculare).toLocaleDateString('ro-RO')}
-                    </span>
-                  </div>
-                </div>
+                <Detail icon={Calendar} label="Dată Înființare">
+                  <span className="font-semibold text-slate-800">
+                    {new Date(company.data_inmatriculare).toLocaleDateString('ro-RO')}
+                  </span>
+                </Detail>
               )}
             </div>
           </div>
 
+          {status && <TaxpayerStatus company={company} />}
+
           {/* CAEN Activity */}
           {company.caen_code && (
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 flex items-start gap-2.5">
-              <FileText className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
-              <div>
-                <span className="text-xs text-slate-500 block font-medium">Domeniu de Activitate (CAEN {company.caen_code})</span>
-                <span className="font-medium text-slate-800">{company.caen_name || 'Cod CAEN ' + company.caen_code}</span>
-              </div>
-            </div>
+            <Detail icon={FileText} label={`Domeniu de Activitate (CAEN ${company.caen_code})`} className={CARD_CLASS}>
+              <CaenNames company={company} />
+            </Detail>
           )}
 
           {/* Financials Section */}
@@ -263,6 +279,73 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
           </button>
         </div>
       </div>
+    </div>
+  );
+};
+
+const TaxpayerStatus: React.FC<{ company: CompanyDetails }> = ({ company }) => {
+  const flags = company.anaf_flags;
+  const labels = [
+    { text: flags & ANAF_FLAGS.vat ? 'Plătitor TVA' : 'Neplătitor TVA', highlight: (flags & ANAF_FLAGS.vat) !== 0 },
+    ...(flags & ANAF_FLAGS.eFactura ? [{ text: 'RO e-Factura', highlight: false }] : []),
+    ...(flags & ANAF_FLAGS.vatOnCollection ? [{ text: 'TVA la încasare', highlight: false }] : []),
+  ];
+  const checkedOn = company.anaf_verificat_la && ` la ${new Date(company.anaf_verificat_la).toLocaleDateString('ro-RO')}`;
+  return (
+    <Detail icon={ShieldCheck} label={`Stare Fiscală ANAF${checkedOn}`} className={CARD_CLASS}>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {labels.map((label) => (
+          <span
+            key={label.text}
+            className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
+              label.highlight ? 'bg-brand-50 text-brand-700 border-brand-200' : 'bg-white text-slate-600 border-slate-200'
+            }`}
+          >
+            {label.text}
+          </span>
+        ))}
+      </div>
+    </Detail>
+  );
+};
+
+const CARD_CLASS = 'p-3.5 bg-slate-50 rounded-xl border border-slate-100';
+
+// An icon, a small label, and what it labels.
+const Detail: React.FC<{ icon: LucideIcon; label: string; className?: string; children: React.ReactNode }> = ({
+  icon: Icon,
+  label,
+  className = '',
+  children,
+}) => (
+  <div className={`flex items-start gap-2.5 ${className}`}>
+    <Icon className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
+    <div>
+      <span className="text-xs text-slate-500 block font-medium">{label}</span>
+      {children}
+    </div>
+  </div>
+);
+
+// A code both CAEN revisions name differently shows both names.
+const CaenNames: React.FC<{ company: CompanyDetails }> = ({ company }) => {
+  const { caen_name_rev3: rev3Name, caen_name_rev2: rev2Name } = company;
+  if (!rev3Name || !rev2Name || rev3Name === rev2Name) {
+    return <span className="font-medium text-slate-800">{rev3Name || rev2Name || 'Cod CAEN ' + company.caen_code}</span>;
+  }
+  return (
+    <div className="space-y-1">
+      {[
+        { revision: 'Rev.3', name: rev3Name },
+        { revision: 'Rev.2', name: rev2Name },
+      ].map((line) => (
+        <p key={line.revision} className="flex items-start gap-1.5 font-medium text-slate-800">
+          <span className="flex-shrink-0 mt-[3px] px-1.5 text-[10px] font-semibold leading-4 rounded border bg-white text-slate-500 border-slate-200">
+            {line.revision}
+          </span>
+          <span>{line.name}</span>
+        </p>
+      ))}
     </div>
   );
 };

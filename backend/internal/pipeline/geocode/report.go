@@ -18,6 +18,7 @@ import (
 type outcome struct {
 	company   *repository.Company
 	placement placement_rules.Placement
+	source    Source
 }
 
 type outcomes []outcome
@@ -47,7 +48,7 @@ func (outcomes outcomes) printSummary() {
 
 }
 
-// writeCSV writes one row per company: where it was placed and by which rule.
+// writeCSV writes one row per company: where it was placed, by which rule, and from which address.
 func (outcomes outcomes) writeCSV(reportPath string) error {
 	reportFile, err := os.Create(reportPath)
 	if err != nil {
@@ -57,14 +58,14 @@ func (outcomes outcomes) writeCSV(reportPath string) error {
 	bufferedFile := bufio.NewWriterSize(reportFile, 1<<20)
 	csvWriter := csv.NewWriter(bufferedFile)
 	_ = csvWriter.Write([]string{"cui", "precision", "rule", "latitude", "longitude", "detail",
-		"judet", "localitate", "strada", "numar", "bloc"})
+		"judet", "localitate", "strada", "numar", "bloc", "source"})
 	formatCoordinate := func(degrees float64) string { return strconv.FormatFloat(degrees, 'f', 6, 64) }
 	for _, outcome := range outcomes {
 		company, placement := outcome.company, outcome.placement
 		_ = csvWriter.Write([]string{
 			strconv.Itoa(int(company.CUI)), placement.Precision.String(), placement.RuleName,
 			formatCoordinate(placement.Point.Lat), formatCoordinate(placement.Point.Lon), placement.Detail,
-			company.County, company.Locality, company.Street, company.StreetNumber, company.Block,
+			company.County, company.Locality, company.Street, company.StreetNumber, company.Block, outcome.source.String(),
 		})
 	}
 	csvWriter.Flush()

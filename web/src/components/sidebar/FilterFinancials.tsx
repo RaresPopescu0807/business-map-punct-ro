@@ -2,7 +2,7 @@ import React from 'react';
 import { DollarSign } from 'lucide-react';
 import { formatRON } from '../../lib/format';
 import type { FilterState } from '../../lib/types';
-import { FilterHeading } from './fields';
+import { FilterHeading, OptionButton, ToggleButton } from './fields';
 
 const LEGAL_FORMS = ['SRL', 'PFA', 'SA', 'II', 'IF'];
 
@@ -26,7 +26,7 @@ interface FilterFinancialsProps {
 }
 
 export const FilterFinancials: React.FC<FilterFinancialsProps> = ({ filters, onChange }) => {
-  const { legalForms, minTurnover, employeeRange, profitOnly, lossOnly } = filters;
+  const { legalForms, minTurnover, employeeRange, profitOnly, lossOnly, vatOnly, activeOnly } = filters;
 
   const toggleForm = (form: string) =>
     onChange({ legalForms: legalForms.includes(form) ? legalForms.filter((f) => f !== form) : [...legalForms, form] });
@@ -87,43 +87,34 @@ export const FilterFinancials: React.FC<FilterFinancialsProps> = ({ filters, onC
         <label className="block text-xs font-medium text-slate-600 mb-1.5">Număr Salariați</label>
         <div className="grid grid-cols-3 gap-1">
           {EMPLOYEE_RANGES.map((range) => (
-            <button
-              key={range.id}
-              onClick={() => onChange({ employeeRange: range.id })}
-              className={`p-1.5 text-[11px] font-medium rounded-md border text-center transition-all ${
-                employeeRange === range.id
-                  ? 'bg-brand-50 border-brand-300 text-brand-700 font-bold'
-                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-              }`}
-            >
+            <OptionButton key={range.id} selected={employeeRange === range.id} onClick={() => onChange({ employeeRange: range.id })}>
               {range.label}
-            </button>
+            </OptionButton>
           ))}
         </div>
       </div>
 
       {/* Profit vs Loss: at most one of them is on, so turning one on turns the other off. */}
       <div className="flex gap-2 pt-1">
-        <button
-          onClick={() => onChange({ profitOnly: !profitOnly, lossOnly: false })}
-          className={`flex-1 py-1.5 px-2.5 text-xs font-bold rounded-lg border transition-all ${
-            profitOnly
-              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-          }`}
-        >
+        <ToggleButton on={profitOnly} onClass="bg-emerald-600 border-emerald-600" onClick={() => onChange({ profitOnly: !profitOnly, lossOnly: false })}>
           Doar pe Profit
-        </button>
-        <button
-          onClick={() => onChange({ lossOnly: !lossOnly, profitOnly: false })}
-          className={`flex-1 py-1.5 px-2.5 text-xs font-bold rounded-lg border transition-all ${
-            lossOnly
-              ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
-              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-          }`}
-        >
+        </ToggleButton>
+        <ToggleButton on={lossOnly} onClass="bg-rose-600 border-rose-600" onClick={() => onChange({ lossOnly: !lossOnly, profitOnly: false })}>
           Doar pe Pierdere
-        </button>
+        </ToggleButton>
+      </div>
+
+      {/* Stacked on a phone, where the labels do not fit side by side. */}
+      <div>
+        <label className="block text-xs font-medium text-slate-600 mb-1.5">Stare Fiscală (ANAF)</label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <ToggleButton on={vatOnly} onClass="bg-brand-600 border-brand-600" onClick={() => onChange({ vatOnly: !vatOnly })}>
+            Doar plătitori de TVA
+          </ToggleButton>
+          <ToggleButton on={activeOnly} onClass="bg-slate-900 border-slate-900" onClick={() => onChange({ activeOnly: !activeOnly })}>
+            Doar firme active
+          </ToggleButton>
+        </div>
       </div>
     </div>
   );

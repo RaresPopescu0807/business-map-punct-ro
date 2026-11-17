@@ -50,7 +50,7 @@ var streetTypes = newSynonyms(map[string][]string{
 	"piata":       {"piata", "p ta", "pta"},
 	"piateta":     {"piateta"},
 	"splai":       {"splaiul", "splai", "spl"},
-	"prelungire":  {"prelungirea", "prelungire", "prel"},
+	"prelungire":  {"prelungirea", "prelungire", "prel", "prl"}, // PRL. GHENCEA
 	"fundatura":   {"fundatura", "fundac", "fundacul", "fund", "fdt", "f dt", "fnd", "fdc"},
 	"stradela":    {"stradela", "str la", "s dela", "sdla", "std"},
 	"pasaj":       {"pasajul", "pasaj"},
@@ -118,7 +118,7 @@ var areaDesignations = newSynonyms(map[string][]string{
 	"zona":      {"zona", "zona industriala", "zona comerciala"},
 	"parc":      {"parc industrial", "parcul industrial", "parc logistic", "parcul logistic", "parc tehnologic"},
 	"platforma": {"platforma", "platforma industriala"},
-	"cartier":   {"cartier", "cartierul", "cart"},
+	"cartier":   {"cartier", "cartierul", "cart", "car"}, // CAR. BUNĂ ZIUA
 	"complex":   {"complex", "complexul", "complex turistic", "complexul turistic"},
 	"statiune":  {"statiunea", "statiune"},
 	"tabara":    {"tabara"},
