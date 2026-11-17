@@ -1,13 +1,17 @@
 // Package pipeline rebuilds the companies table and the map snapshot from the public
 // sources, in these steps (see README.md):
 //
-//	import    1. read companies    the register and the financial statements (sources/)
-//	          2. load map          OSM's boundaries, streets and houses (sources/osm/),
-//	                               indexed by UAT (places/)
-//	          3. place companies   each company's address on the map (geocode/)
-//	          4. store companies   recreate the companies table with them (../repository)
-//	snapshot  5. refresh filters   the web app's copy of the filter columns (../repository)
-//	          6. publish snapshot  the map's locations, written and uploaded (snapshot/)
+//	import    1. read companies         the register and the financial statements (sources/)
+//	          2. read taxpayer status   ANAF's answers, from its cache (sources/tax_payers/);
+//	                                    only with -anaf
+//	          3. load map               OSM's boundaries, streets and houses (sources/osm/),
+//	                                    indexed by UAT (places/)
+//	          4. place companies        each company's address on the map (geocode/)
+//	          5. store companies        recreate the companies table with them (../repository)
+//	snapshot  6. refresh filters        the web app's copy of the filter columns (../repository)
+//	          7. publish snapshot       the map's locations, written and uploaded (snapshot/)
+//	anaf      1. read companies, 2. ask ANAF about those the cache lacks (nearly three
+//	          hours the first time)
 package pipeline
 
 import (
@@ -19,6 +23,7 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/snapshot"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources/tax_payers"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
@@ -26,6 +31,8 @@ type Options struct {
 	ONRCPath          string // ONRC register, od_firme.csv
 	FinancialsDir     string // ANAF financial statements, *AN<year>.txt
 	OSMPath           string // OpenStreetMap extract of Romania, .osm.pbf
+	Taxpayers         tax_payers.Options
+	WithANAF          bool   // -anaf: read ANAF's taxpayer status from its cache
 	GeocodeReportPath string // per-company geocoding report, "" for none
 	SnapshotPath      string
 	SnapshotStorage   snapshot.Storage
@@ -43,26 +50,50 @@ type Step struct {
 // stops before the table.
 func Import(repo *repository.Repository, options Options) []Step {
 	var companies []repository.Company
+	var anafAddresses []tax_payers.Addresses
 	var placesIndex *places.Index
-	importSteps := []Step{
-		{"read companies", func(context.Context) (err error) {
-			companies, err = sources.ReadCompanies(options.ONRCPath, options.FinancialsDir)
+	importSteps := []Step{readCompanies(&companies, options)}
+	if !options.WithANAF {
+		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the cache that `pipeline anaf` builds")
+	} else {
+		importSteps = append(importSteps, Step{"read taxpayer status", func(context.Context) (err error) {
+			anafAddresses, err = tax_payers.Read(companies, options.Taxpayers.CacheDir)
 			return err
-		}},
-		{"load map", func(context.Context) (err error) {
+		}})
+	}
+	importSteps = append(importSteps,
+		Step{"load map", func(context.Context) (err error) {
 			placesIndex, err = places.Load(options.OSMPath)
 			return err
 		}},
-		{"place companies", func(context.Context) error {
-			return geocode.Locate(placesIndex, companies, options.GeocodeReportPath)
+		Step{"place companies", func(context.Context) error {
+			return geocode.Locate(placesIndex, companies, anafAddresses, options.GeocodeReportPath)
 		}},
-	}
+	)
 	if options.DryRun {
 		return importSteps
 	}
 	return append(importSteps, Step{"store companies", func(ctx context.Context) error {
 		return repo.RecreateCompanies(ctx, companies)
 	}})
+}
+
+// Taxpayers returns the steps of `pipeline anaf`, which need no database and no map.
+func Taxpayers(options Options) []Step {
+	var companies []repository.Company
+	return []Step{
+		readCompanies(&companies, options),
+		{"ask ANAF", func(ctx context.Context) error {
+			return tax_payers.Fetch(ctx, companies, options.Taxpayers)
+		}},
+	}
+}
+
+func readCompanies(companies *[]repository.Company, options Options) Step {
+	return Step{"read companies", func(context.Context) (err error) {
+		*companies, err = sources.ReadCompanies(options.ONRCPath, options.FinancialsDir)
+		return err
+	}}
 }
 
 // Snapshot returns the steps that show the companies table on the web app's map and

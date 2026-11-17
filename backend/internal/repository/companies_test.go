@@ -45,6 +45,8 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 	}
 	placedCompany := newTestCompany(1, "Str. A")
 	placedCompany.Lat, placedCompany.Lon, placedCompany.GeocodePrecision = 46770000, 23590000, 1
+	placedCompany.ANAFFlags = ANAFFound | ANAFVAT | ANAFPlacedAtFiscalDomicile
+	placedCompany.ANAFCheckedOn, placedCompany.FiscalDomicile = "2026-11-12", "JUD. CLUJ, MUN. CLUJ-NAPOCA, STR. B, NR.2"
 	unplacedCompany := newTestCompany(2, "Str. B")
 	unplacedCompany.RegisteredOn, unplacedCompany.CAEN, unplacedCompany.Sector = "", "", 0 // stored as NULL
 	if err := repo.RecreateCompanies(ctx, []Company{placedCompany, unplacedCompany}); err != nil {
@@ -58,7 +60,9 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 		       bloc, scara, etaj, apartament, cod_postal, adresa_completa, an_financiar,
 		       cifra_afaceri, rezultat_net, numar_salariati, latitude, longitude, geocode_precision,
 		       COALESCE(data_inmatriculare::text, '') AS data_inmatriculare,
-		       COALESCE(caen_code, '') AS caen_code, COALESCE(sector, 0) AS sector
+		       COALESCE(caen_code, '') AS caen_code, COALESCE(sector, 0) AS sector,
+		       anaf_flags, COALESCE(anaf_verificat_la::text, '') AS anaf_verificat_la,
+		       COALESCE(domiciliu_fiscal, '') AS domiciliu_fiscal
 		FROM pg_temp.companies_test`)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +79,8 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 
 	var nullCompanies int
 	if err := repo.db.GetContext(ctx, &nullCompanies, `SELECT count(*) FROM pg_temp.companies_test
-		WHERE data_inmatriculare IS NULL AND caen_code IS NULL AND sector IS NULL`); err != nil || nullCompanies != 1 {
+		WHERE data_inmatriculare IS NULL AND caen_code IS NULL AND sector IS NULL
+		  AND anaf_flags = 0 AND anaf_verificat_la IS NULL AND domiciliu_fiscal IS NULL`); err != nil || nullCompanies != 1 {
 		t.Errorf("%d companies stored with NULLs, want 1 (%v)", nullCompanies, err)
 	}
 

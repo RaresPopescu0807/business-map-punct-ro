@@ -9,6 +9,7 @@ data/raw_data/
 data/nomenclature/
 data/geocode_report.csv
 data/snapshot.json.gz*
+data/anaf/
 *.csv.gz
 *.tar.gz
 *.zip
@@ -65,3 +66,9 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Claude Code, in any folder
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json

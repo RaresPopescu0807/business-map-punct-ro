@@ -1,37 +1,52 @@
 # Ingestion pipeline
 
-The pipeline fills `public.companies` and the map snapshot from three public sources:
+The pipeline fills `public.companies` and the map snapshot from four public sources:
 
 | Source | File (default path, env override) | Used for |
 | --- | --- | --- |
 | ONRC trade register | `data/raw_data/09_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees |
+| ANAF taxpayer service (optional) | its answers, cached in `data/anaf/` (`ANAF_CACHE_DIR`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 
 ```
-pipeline import    [-dry-run] [-report path]   # steps 1-4
-pipeline snapshot                              # steps 5-6
-pipeline all       [-dry-run] [-report path]   # steps 1-6
+pipeline import    [-dry-run] [-report path] [-anaf]   # steps 1-5
+pipeline snapshot                                      # steps 6-7
+pipeline all       [-dry-run] [-report path] [-anaf]   # steps 1-7
+pipeline anaf      [-anaf-limit n]                     # step 1, then fills ANAF's cache
 ```
 
 `make pipeline-import ARGS=-dry-run` runs a command through the Makefile. `-dry-run`
-runs steps 1-3, placing every company and writing the report without a database
+runs steps 1-4, placing every company and writing the report without a database
 (`DATABASE_URL` is not needed), and `all -dry-run` stops there too.
+
+Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from a cache of its
+answers (`data/anaf/`); it never asks ANAF itself. The cache is built beforehand by
+`pipeline anaf` (`make pipeline-anaf`), which asks ANAF about the companies the cache has
+no answer about: nearly three hours the first time, resumable, and with no database or
+map. To refresh every answer, delete the cache and run it again. `-anaf-limit n` looks
+only at the first n companies by CUI: a test, or a first part of the long fetch.
+
+Without `-anaf`, every company is stored without status (`anaf_flags` 0) and placed by the
+register's address alone, as before the step existed. With it, a company the cache has no
+answer about is stored without status too, and the step says how to fetch it.
 
 ## Steps
 
 | # | Step | Package | Does |
 | --- | --- | --- | --- |
 | 1 | read companies | `sources/` | joins the register with the most recent year of financial statements |
-| 2 | load map | `places/` | reads the OSM extract (`sources/osm/`) and indexes it by UAT and settlement |
-| 3 | place companies | `geocode/` | places every company from its register address |
-| 4 | store companies | `../repository` | recreates `public.companies` with them |
-| 5 | refresh filters | `../repository` | rebuilds the web app's copy of the filter columns |
-| 6 | publish snapshot | `snapshot/` | writes the map's locations and uploads them |
+| 2 | read taxpayer status | `sources/tax_payers/` | sets ANAF's status, current CAEN code, postal code and fiscal domicile on each company (optional) |
+| 3 | load map | `places/` | reads the OSM extract (`sources/osm/`) and indexes it by UAT and settlement |
+| 4 | place companies | `geocode/` | places every company from its register address, then the badly placed ones from ANAF's |
+| 5 | store companies | `../repository` | recreates `public.companies` with them |
+| 6 | refresh filters | `../repository` | rebuilds the web app's copy of the filter columns |
+| 7 | publish snapshot | `snapshot/` | writes the map's locations and uploads them |
 
-`pipeline.go` lists the steps of each command (`pipeline.Import`, `pipeline.Snapshot`)
-and runs them in order; `cmd/pipeline` only picks the command. Each step prints its
-number, what it read or wrote, and how long it took.
+`pipeline.go` lists the steps of each command (`pipeline.Import`, `pipeline.Snapshot`,
+`pipeline.Taxpayers`) and runs them in order; `cmd/pipeline` only picks the command. Each
+step prints its number, what it read or wrote, and how long it took. Without `-anaf`
+step 2 is not in the list, and the others are numbered as they run.
 
 The sources change once a year, so the pipeline recreates everything from them each
 time. The steps never touch the database themselves: `../repository` holds every
@@ -51,7 +66,41 @@ county has one register row per registration; the newest one is its current seat
 `import -dry-run` first after downloading new sources: its output shows how many
 companies were read and placed, before anything is written.
 
-### 2. Load map
+### 2. Read taxpayer status
+
+`sources/tax_payers/` is the only code that knows about ANAF's taxpayer service
+(`PlatitorTvaRest` v9, public, without authentication). It asks about 100 companies per
+request, one request at a time and at least 1.1 s apart, as ANAF allows one a second
+(`client.go`); a request that fails, times out, or comes back as anything but ANAF's
+answer about exactly those companies (its firewall answers with an HTML page at times) is
+tried again after 5 s, 15 s, 1 min and 5 min, and then the fetch stops. Every answer is
+kept whole, gzipped, one file per request (`cache.go`), so a fetch interrupted at any
+moment, by Ctrl-C or a failure, resumes when it is run again, and a later feature needs no
+new fetch. Only what the pipeline uses is read back (`records.go`).
+
+From each company's newest answer it sets (`apply.go`):
+
+- `anaf_flags`: found, registered for VAT, fiscally inactive, struck off, suspended,
+  winding up, in RO e-Factura, VAT on collection (the bits are in
+  `../repository/companies.go`), and `anaf_verificat_la`, the day ANAF was asked. The
+  registration state (`stare_inregistrare`, "RADIERE din data 07.08.2024") is classified by
+  an explicit table of states, `stateFlags` in `records.go`; the step lists every state
+  with its count, and those the table does not know apart: they set no flag until they are
+  added to it.
+- the CAEN code: ANAF's current one, as ANAF gives it, else the statement's (see "Activity
+  codes" below). Companies had until September 2026 to move to CAEN Rev.3, and many did
+  after filing their statement.
+- the postal code: ANAF's six-digit code of the seat, when the register has none.
+- `domiciliu_fiscal`: ANAF's one-line address of the fiscal domicile, when it is another
+  place than the registered seat, about 1% of the companies. ANAF often writes the two as
+  one address spelled two ways (Stîngă and Stângă, Calea Lugoj and Calea Lugojului), which
+  `address.SamePlace` takes for the same place, as the street match does.
+
+It also gives the geocoder ANAF's seat and, when it differs, the fiscal domicile, parsed
+as register addresses (`../address/anaf.go`): ANAF uses the register's words, and only
+writes the parts of a locality without commas ("Sat X Com. Y"). Phone numbers, IBANs and the rest of the answers stay in the cache.
+
+### 3. Load map
 
 `sources/osm/` reads the PBF: commune/town/city boundaries (UATs), settlements and the
 outlines of those mapped as areas, address points, named streets with the other names
@@ -68,7 +117,7 @@ and same-named stretches whose ends come within 800 m (a street broken by a junc
 Galați's Drumul de Centură is), and attaches house tags to the street they lie next to
 (OSM houses often carry the name without its type).
 
-### 3. Place companies
+### 4. Place companies
 
 `geocode/` resolves each register address in three steps (`resolver.go`):
 
@@ -179,23 +228,38 @@ when the street is missing there. A street OSM's boundary leaves outside its tow
 (Cluj-Napoca's Strada Dinu Lipatti, in Feleacu) is the neighbouring UAT's, and the
 company stays unresolved.
 
-The geocode report (`data/geocode_report.csv`, `GEOCODE_REPORT_PATH`; `report.go`)
-lists for every company the rule that placed it and the reason.
+A company the register's address places at area or locality precision, or not at all, is
+tried again from ANAF's addresses of it, when step 2 ran (`alternatives.go`): its seat,
+then its fiscal domicile. One replaces the register's placement only when it is strictly
+more precise and lies in the register address's UAT (or its county, when the register
+address names no UAT that exists): the county and locality filters use the register's
+names, so a company must not move out of them. A company placed by its fiscal domicile gets
+the bit that says so. The step prints how many ANAF seats lie in the register address's
+UAT (all but a few should: they are one address in two notations) and how many companies
+each address moved to a better precision. Without ANAF's addresses every company is placed
+exactly as by the register's address alone.
 
-### 4. Store companies
+The geocode report (`data/geocode_report.csv`, `GEOCODE_REPORT_PATH`; `report.go`)
+lists for every company the rule that placed it and the reason, and the address that did
+(`source`: `register`, `anaf_seat` or `fiscal_domicile`; the rule of an ANAF address is
+prefixed with it, `anaf_seat.house`).
+
+### 5. Store companies
 
 `../repository/companies.go` empties the companies table and bulk-loads it, with the
 secondary indexes dropped during the load and rebuilt after. While it loads (a few
 minutes), the web app's search and company details find nothing; the map and its filters
-keep the previous year's data until steps 5 and 6 refresh them.
+keep the previous year's data until steps 6 and 7 refresh them. ANAF's status is written
+by this load, never by an `UPDATE`, which would write a second copy of the table that the
+free tier has no room for.
 
-### 5. Refresh filters
+### 6. Refresh filters
 
 `../repository/company_filters.go` refreshes `private.company_filters`, the compact copy
 of the filter columns the web app's filters scan, from `public.companies`. Run it after
 the import, as `all` does: until then the filters and the map show the previous data.
 
-### 6. Publish snapshot
+### 7. Publish snapshot
 
 `snapshot/` reads every location with companies from the filter copy, so the map agrees
 with the filters, and writes them, their count and the sidebar totals (about 1.3 MB) to
@@ -204,6 +268,19 @@ with the filters, and writes them, their count and the sidebar totals (about 1.3
 the legacy `SUPABASE_SERVICE_ROLE_KEY`); without the key it only writes the file. The web
 app downloads it from the bucket's public URL, or from `VITE_SNAPSHOT_URL` when that is
 set.
+
+## Activity codes
+
+Each company has one code, `companies.caen_code`, stored as its source gives it. Companies
+are midway between CAEN Rev.2 and Rev.3, and neither the statements nor ANAF say which
+revision a code is in; 505 numbers are in both, a few of them for different activities
+(4781 is food sold at stalls in Rev.2, car retail in Rev.3). So nothing is converted or
+guessed: `public.caen_codes` holds both revisions as published, one row per code and
+revision (`version` 2 or 3, from `supabase/migrations/20260928000002_seed_caen_codes.sql`
+and `20261112000001_caen_rev3.sql`), and a code is looked up in each on its own. The web
+app filters sections by the revision chosen (a section letter means another thing in
+each), classes and divisions by number, and shows the code's name in each revision that
+has it.
 
 ## Adjusting
 
@@ -217,6 +294,8 @@ set.
   `geocode/placement_rules/placement_rules.go`; street name comparisons: `nameLookups` in
   `geocode/street_match/names.go`, built on `../address/compare.go`.
 - Which OSM features count as areas, blocks or settlements: `sources/osm/osm.go`.
+- ANAF's registration states and the flag each sets: `stateFlags` in
+  `sources/tax_payers/records.go`.
 
 Run `go test ./...` from `backend/` after a change; `geocode/resolver_test.go` describes
 the expected placement for each rule on a small synthetic map.

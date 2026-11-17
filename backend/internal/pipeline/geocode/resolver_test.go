@@ -439,7 +439,7 @@ func TestResolveSetsPlacements(t *testing.T) {
 		{CUI: 1, County: "Cluj", Locality: "Municipiul Cluj-Napoca", Street: "Str. AVRAM IANCU", StreetNumber: "3"},
 		{CUI: 2, County: "Cluj", Lat: 46770200, Lon: 23583000, GeocodePrecision: int16(placement_rules.Rooftop)}, // no locality: unplaced
 	}
-	resolveCompanies(testResolver(), companies)
+	resolveCompanies(testResolver(), companies, nil)
 	if company := companies[0]; company.GeocodePrecision != int16(placement_rules.Rooftop) || company.Lat != 46770200 || company.Lon != 23582000 {
 		t.Errorf("placed company = %+v", company)
 	}

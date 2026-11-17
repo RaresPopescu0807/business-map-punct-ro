@@ -6,8 +6,9 @@
 //   - the ANAF financial statements (anaf.go): activity code, turnover, net result,
 //     employees.
 //
-// Only companies that filed a statement for the most recent year are kept. osm/ reads the
-// third source, the OpenStreetMap extract the map is built from (step 2).
+// Only companies that filed a statement for the most recent year are kept. tax_payers/ asks
+// ANAF's taxpayer service about them (step 2), and osm/ reads the OpenStreetMap extract the
+// map is built from (step 3).
 package sources
 
 import (

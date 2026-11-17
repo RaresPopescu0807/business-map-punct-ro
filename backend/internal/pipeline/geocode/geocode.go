@@ -9,6 +9,9 @@
 //  3. placement_rules/ places it by the first rule of its ladder that can, from the exact
 //     building down to the centre of the locality.
 //
+// A company placed badly is tried again from ANAF's addresses, when the run has them
+// (alternatives.go).
+//
 // Each placement records which rule produced it, and its precision is stored next to the
 // coordinates so that approximate placements can be told apart from exact ones. report.go
 // prints how the companies were placed and writes the per-company report.
@@ -24,15 +27,20 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode/placement_rules"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources/tax_payers"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
 // Locate places the companies on the map: it sets each one's Lat, Lon and Precision, prints
-// how they were placed, and writes the report to reportPath unless it is "".
-func Locate(index *places.Index, companies []repository.Company, reportPath string) error {
+// how they were placed, and writes the report to reportPath unless it is "". anafAddresses,
+// nil without ANAF, are tried for the companies the register's address places badly.
+func Locate(index *places.Index, companies []repository.Company, anafAddresses []tax_payers.Addresses, reportPath string) error {
 	resolver := newResolver(index)
-	outcomes := resolveCompanies(resolver, companies)
+	outcomes, moves := resolveCompanies(resolver, companies, anafAddresses)
 	outcomes.printSummary()
+	if anafAddresses != nil {
+		moves.printSummary()
+	}
 	if reportPath != "" {
 		if err := outcomes.writeCSV(reportPath); err != nil {
 			return err
@@ -43,7 +51,7 @@ func Locate(index *places.Index, companies []repository.Company, reportPath stri
 }
 
 // resolveCompanies places every company, setting its Lat, Lon and Precision.
-func resolveCompanies(resolver *resolver, companies []repository.Company) outcomes {
+func resolveCompanies(resolver *resolver, companies []repository.Company, anafAddresses []tax_payers.Addresses) (outcomes, alternativeMoves) {
 	addresses := make([]address.Address, len(companies))
 	for i, company := range companies {
 		addresses[i] = address.Parse(company.County, company.Locality, company.Street, company.StreetNumber, company.Block, int(company.Sector))
@@ -53,7 +61,14 @@ func resolveCompanies(resolver *resolver, companies []repository.Company) outcom
 	for i, company := range companies {
 		scatterSeeds[i] = uint64(company.CUI)
 	}
-	placements := resolver.resolveAddresses(addresses, scatterSeeds)
+	placementQueries, unresolvedReasons := resolver.buildQueries(addresses)
+	placements := resolver.placeQueries(placementQueries, unresolvedReasons, scatterSeeds, highestNumbersOnStreets(placementQueries))
+	sources := make([]Source, len(companies)) // Register
+	var moves alternativeMoves
+	if anafAddresses != nil {
+		moves = resolver.placeAlternatives(addresses, placementQueries, placements, sources, anafAddresses, scatterSeeds)
+	}
+
 	companyOutcomes := make(outcomes, len(companies))
 	for i := range companies {
 		company, placement := &companies[i], placements[i]
@@ -62,9 +77,12 @@ func resolveCompanies(resolver *resolver, companies []repository.Company) outcom
 		if placement.Precision != placement_rules.Unresolved {
 			company.Lat, company.Lon = microDegrees(placement.Point.Lat), microDegrees(placement.Point.Lon)
 		}
-		companyOutcomes[i] = outcome{company: company, placement: placement}
+		if sources[i] == FiscalDomicile {
+			company.ANAFFlags |= repository.ANAFPlacedAtFiscalDomicile
+		}
+		companyOutcomes[i] = outcome{company: company, placement: placement, source: sources[i]}
 	}
-	return companyOutcomes
+	return companyOutcomes, moves
 }
 
 // microDegrees converts degrees to the integer micro-degrees stored in the database (~11 cm).
@@ -73,18 +91,30 @@ func microDegrees(degrees float64) int32 {
 }
 
 // resolveAddresses resolves the addresses in parallel, in two passes: it ties each address
-// to its locality and street (resolver.go), then places it, once the highest house number
+// to its locality and street (buildQueries), then places it, once the highest house number
 // the register and OSM give on each street is known (see highestNumbersOnStreets).
 // scatterSeeds give each address its PlacementQuery.ScatterSeed; nil gives them all 0.
 func (resolver *resolver) resolveAddresses(addresses []address.Address, scatterSeeds []uint64) []placement_rules.Placement {
+	placementQueries, unresolvedReasons := resolver.buildQueries(addresses)
+	return resolver.placeQueries(placementQueries, unresolvedReasons, scatterSeeds, highestNumbersOnStreets(placementQueries))
+}
+
+// buildQueries ties each address to its locality and street (resolver.query): nil, with
+// the reason, for one whose locality is not found.
+func (resolver *resolver) buildQueries(addresses []address.Address) ([]*placement_rules.PlacementQuery, []string) {
 	placementQueries := make([]*placement_rules.PlacementQuery, len(addresses))
 	unresolvedReasons := make([]string, len(addresses))
 	inParallel(len(addresses), func(i int) {
 		placementQueries[i], unresolvedReasons[i] = resolver.query(addresses[i])
 	})
-	highestNumbers := highestNumbersOnStreets(placementQueries)
-	placements := make([]placement_rules.Placement, len(addresses))
-	inParallel(len(addresses), func(i int) {
+	return placementQueries, unresolvedReasons
+}
+
+// placeQueries places each query by the rules of its ladder, against highestNumbers on its
+// street; a nil query is unresolved, for its reason.
+func (resolver *resolver) placeQueries(placementQueries []*placement_rules.PlacementQuery, unresolvedReasons []string, scatterSeeds []uint64, highestNumbers map[*places.Street]int) []placement_rules.Placement {
+	placements := make([]placement_rules.Placement, len(placementQueries))
+	inParallel(len(placementQueries), func(i int) {
 		if placementQueries[i] == nil {
 			placements[i] = placement_rules.Placement{RuleName: "unresolved." + unresolvedReasons[i]}
 			return

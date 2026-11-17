@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Briefcase } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import type { CaenItem, FilterState } from '../../lib/types';
-import { CONTROL_CLASS, Field, FilterHeading, SELECT_CLASS } from './fields';
+import { CONTROL_CLASS, Field, FilterHeading, OptionButton, SELECT_CLASS } from './fields';
+
+const REVISIONS = [
+  { revision: 3, label: 'CAEN Rev.3 (2025)' },
+  { revision: 2, label: 'CAEN Rev.2 (2008)' },
+] as const;
 
 interface CaenOption {
   code: string;
@@ -24,15 +30,23 @@ interface FilterCaenProps {
 }
 
 export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => {
-  const [caenList, setCaenList] = useState<CaenItem[]>([]);
+  const revision = filters.caenRevision;
+  // Each revision's sections and divisions, loaded when it is first chosen.
+  const [caenLists, setCaenLists] = useState<Partial<Record<2 | 3, CaenItem[]>>>({});
 
   useEffect(() => {
-    fetch('/data/caen_rev2.json')
-      .then((res) => res.json())
-      .then((data: CaenItem[]) => setCaenList(data))
-      .catch((err) => console.error('Failed to load CAEN JSON:', err));
-  }, []);
+    if (caenLists[revision]) return;
+    supabase
+      .from('caen_codes')
+      .select('section_code, section_name, division_code, division_name')
+      .eq('version', revision)
+      .then(({ data, error }) => {
+        if (error) console.error('Failed to load the CAEN codes:', error);
+        else setCaenLists((lists) => ({ ...lists, [revision]: data }));
+      });
+  }, [revision, caenLists]);
 
+  const caenList = useMemo(() => caenLists[revision] ?? [], [caenLists, revision]);
   const sections = useMemo(() => distinctOptions(caenList, 'section'), [caenList]);
 
   // The divisions of the selected section, or all of them.
@@ -45,6 +59,23 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
   return (
     <div className="space-y-3.5">
       <FilterHeading icon={Briefcase}>Domeniu de Activitate (CAEN)</FilterHeading>
+
+      {/* Section letters differ by revision, so switching clears the section. */}
+      <Field label="Nomenclator">
+        <div className="grid grid-cols-2 gap-1">
+          {REVISIONS.map((option) => (
+            <OptionButton
+              key={option.revision}
+              selected={revision === option.revision}
+              onClick={() =>
+                option.revision !== revision && onChange({ caenRevision: option.revision, caenSection: 'ALL', caenDivision: '' })
+              }
+            >
+              {option.label}
+            </OptionButton>
+          ))}
+        </div>
+      </Field>
 
       <Field label="Secțiune CAEN">
         <select
@@ -82,7 +113,7 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
           maxLength={4}
           value={filters.caenCode}
           onChange={(e) => onChange({ caenCode: e.target.value })}
-          placeholder="ex: 6201, 5610, 4711..."
+          placeholder="ex: 6210, 5611, 4711..."
           className={CONTROL_CLASS}
         />
       </Field>

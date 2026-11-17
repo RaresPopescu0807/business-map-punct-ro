@@ -1,4 +1,4 @@
-.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all clean
+.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all pipeline-anaf clean
 
 all: build
 
@@ -33,6 +33,11 @@ pipeline-snapshot: build-go
 
 pipeline-all: build-go
 	./bin/pipeline all $(ARGS)
+
+# Ask ANAF's taxpayer service about the companies, into data/anaf (nearly three hours the
+# first time; resumable, and it touches nothing but the cache)
+pipeline-anaf: build-go
+	./bin/pipeline anaf $(ARGS)
 
 clean:
 	rm -rf bin web/dist

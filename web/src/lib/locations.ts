@@ -61,7 +61,11 @@ export function filterArgs(filters: FilterState): Record<string, unknown> | null
   if (filters.sector !== null) args.p_sector = filters.sector;
   if (filters.caenCode) args.p_caen_code = filters.caenCode;
   else if (filters.caenDivision) args.p_caen_division = filters.caenDivision;
-  else if (filters.caenSection !== 'ALL') args.p_caen_section = filters.caenSection;
+  else if (filters.caenSection !== 'ALL') {
+    // A section letter means another thing in each revision.
+    args.p_caen_section = filters.caenSection;
+    args.p_caen_revision = filters.caenRevision;
+  }
   if (filters.legalForms.length > 0) args.p_forma_juridica = filters.legalForms;
   if (filters.minTurnover > 0) args.p_min_turnover = filters.minTurnover;
 
@@ -73,5 +77,7 @@ export function filterArgs(filters: FilterState): Record<string, unknown> | null
 
   if (filters.profitOnly) args.p_profit_only = true;
   if (filters.lossOnly) args.p_loss_only = true;
+  if (filters.vatOnly) args.p_vat_only = true;
+  if (filters.activeOnly) args.p_active_only = true;
   return Object.keys(args).length > 0 ? args : null;
 }

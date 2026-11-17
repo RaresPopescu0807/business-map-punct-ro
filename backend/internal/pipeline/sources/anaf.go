@@ -132,7 +132,7 @@ func parseStatement(rowFields []string, header headerColumns) (int32, financialS
 		return 0, financialStatement{}, fmt.Errorf("invalid CUI %q", rowFields[header.positionOf["CUI"]])
 	}
 	statement := financialStatement{
-		CAEN:      formatCAEN(header.columnValue(rowFields, "CAEN")),
+		CAEN:      FormatCAEN(header.columnValue(rowFields, "CAEN")),
 		Turnover:  indicatorNumber("I13"),
 		NetProfit: indicatorNumber("I18"),
 		NetLoss:   indicatorNumber("I19"),
@@ -144,8 +144,9 @@ func parseStatement(rowFields []string, header headerColumns) (int32, financialS
 	return int32(cui), statement, nil
 }
 
-// formatCAEN restores the leading zeros ANAF drops from numeric codes (111 -> 0111).
-func formatCAEN(anafCAEN string) string {
+// FormatCAEN restores the leading zeros ANAF drops from numeric codes (111 -> 0111), in the
+// financial statements and in its taxpayer service alike.
+func FormatCAEN(anafCAEN string) string {
 	if numericCAEN, err := strconv.Atoi(anafCAEN); err == nil && len(anafCAEN) < 4 {
 		return fmt.Sprintf("%04d", numericCAEN)
 	}

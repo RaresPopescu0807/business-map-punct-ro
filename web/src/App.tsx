@@ -58,6 +58,7 @@ const DEFAULT_FILTERS: FilterState = {
   judet: 'ALL',
   localitate: '',
   sector: null,
+  caenRevision: 3,
   caenSection: 'ALL',
   caenDivision: '',
   caenCode: '',
@@ -66,6 +67,8 @@ const DEFAULT_FILTERS: FilterState = {
   employeeRange: 'ALL',
   profitOnly: false,
   lossOnly: false,
+  vatOnly: false,
+  activeOnly: false,
 };
 
 // The width of the map the open sidebar covers: Sidebar's w-80 sm:w-96. On screens

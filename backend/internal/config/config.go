@@ -19,6 +19,7 @@ type Config struct {
 	ONRCPath      string // ONRC register export, od_firme.csv
 	FinancialsDir string // ANAF financial statements, *AN<year>.txt
 	OSMPath       string // OpenStreetMap extract of Romania, .osm.pbf
+	ANAFCacheDir  string // answers of ANAF's taxpayer service
 
 	// Pipeline outputs.
 	SnapshotPath      string // map snapshot, also uploaded to Supabase Storage
@@ -39,6 +40,7 @@ func LoadConfig() *Config {
 		ONRCPath:          pathFromEnv("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv"),
 		FinancialsDir:     pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
 		OSMPath:           pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
+		ANAFCacheDir:      pathFromEnv("ANAF_CACHE_DIR", "data/anaf"),
 		SnapshotPath:      pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
 		GeocodeReportPath: pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
 	}

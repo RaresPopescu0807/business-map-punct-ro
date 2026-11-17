@@ -45,7 +45,26 @@ type Company struct {
 	Lat              int32  `db:"latitude"`          // micro-degrees, 0 when not placed
 	Lon              int32  `db:"longitude"`         // micro-degrees, 0 when not placed
 	GeocodePrecision int16  `db:"geocode_precision"` // 0 when not placed
+
+	ANAFFlags      int16  `db:"anaf_flags"`             // the ANAF* bits below, 0 without ANAF
+	ANAFCheckedOn  string `db:"anaf_verificat_la,null"` // YYYY-MM-DD
+	FiscalDomicile string `db:"domiciliu_fiscal,null"`  // only when it is not the seat
 }
+
+// The bits of Company.ANAFFlags. web/src/lib/types.ts repeats them.
+const (
+	ANAFFound int16 = 1 << iota
+	ANAFVAT
+	ANAFInactive
+	ANAFStruckOff
+	ANAFSuspended
+	ANAFWindingUp
+	ANAFEFactura
+	ANAFVATOnCollection
+	ANAFPlacedAtFiscalDomicile // set by the geocoder
+
+	ANAFNotOperating = ANAFInactive | ANAFStruckOff | ANAFSuspended | ANAFWindingUp
+)
 
 // companyColumnFields are Company's fields, in order, as the sqlx mapper reads their tags.
 func (repo *Repository) companyColumnFields() []*reflectx.FieldInfo {

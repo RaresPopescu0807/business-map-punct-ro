@@ -28,3 +28,36 @@ export const Field: React.FC<{ label: string; className?: string; children: Reac
     {children}
   </div>
 );
+
+/** One of a set of choices, such as an employee range. */
+export const OptionButton: React.FC<{ selected: boolean; onClick: () => void; children: React.ReactNode }> = ({
+  selected,
+  onClick,
+  children,
+}) => (
+  <button
+    onClick={onClick}
+    className={`p-1.5 text-[11px] font-medium rounded-md border text-center transition-all ${
+      selected ? 'bg-brand-50 border-brand-300 text-brand-700 font-bold' : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+    }`}
+  >
+    {children}
+  </button>
+);
+
+/** A filter that is on or off; onClass colours it when on. */
+export const ToggleButton: React.FC<{ on: boolean; onClass: string; onClick: () => void; children: React.ReactNode }> = ({
+  on,
+  onClass,
+  onClick,
+  children,
+}) => (
+  <button
+    onClick={onClick}
+    className={`flex-1 py-1.5 px-2.5 text-xs font-bold rounded-lg border transition-all ${
+      on ? `${onClass} text-white shadow-sm` : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+    }`}
+  >
+    {children}
+  </button>
+);
