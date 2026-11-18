@@ -1,7 +1,7 @@
 // Package snapshot is the last step of the pipeline: it builds what the map loads in a
 // single request, every location with placed companies, how many there are, and the
-// totals for the sidebar, writes it to a file and uploads it to Supabase Storage, where
-// the web app downloads it.
+// totals for the sidebar, writes it to a file and uploads it to storage, where the web
+// app downloads it.
 //
 // It is gzipped JSON with the same shape as the result of the filter_companies function:
 //
@@ -69,7 +69,7 @@ func encode(locations []repository.MapLocation) ([]byte, error) {
 }
 
 // Publish writes the snapshot of the filter copy to snapshotPath and uploads it to storage,
-// when storage has a secret key.
+// when there is one.
 func Publish(ctx context.Context, repo *repository.Repository, snapshotPath string, storage Storage) error {
 	locations, err := repo.MapLocations(ctx)
 	if err != nil {
@@ -84,14 +84,14 @@ func Publish(ctx context.Context, repo *repository.Repository, snapshotPath stri
 	}
 	fmt.Printf("    %d locations, %.1f MB, written to %s\n", len(locations), float64(len(gzippedSnapshot))/(1<<20), snapshotPath)
 
-	if storage.SecretKey == "" {
-		fmt.Println("    not uploaded: SUPABASE_SECRET_KEY is not set")
+	if storage == nil {
+		fmt.Println("    not uploaded: no storage is set (SUPABASE_SECRET_KEY, or with BACKEND=neon the AWS_* variables of neon/.env)")
 		return nil
 	}
-	if err := storage.upload(ctx, gzippedSnapshot); err != nil {
+	if err := storage.Upload(ctx, gzippedSnapshot); err != nil {
 		return err
 	}
-	fmt.Printf("    uploaded to %s\n", storage.publicURL())
+	fmt.Printf("    uploaded to %s\n", storage.PublicURL())
 	return nil
 }
 

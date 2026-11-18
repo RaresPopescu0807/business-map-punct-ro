@@ -38,8 +38,8 @@ type Options struct {
 	ConsumerDB        *sqlx.DB // the consumer project's database, for -anaf and `pipeline anaf`
 	GeocodeReportPath string   // per-company geocoding report, "" for none
 	SnapshotPath      string
-	SnapshotStorage   snapshot.Storage
-	DryRun            bool // place the companies and report, without a database (the repository may be nil)
+	SnapshotStorage   snapshot.Storage // nil: the snapshot is only written to SnapshotPath
+	DryRun            bool             // place the companies and report, without a database (the repository may be nil)
 }
 
 // Step is one step of the pipeline.

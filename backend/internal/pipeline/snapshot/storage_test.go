@@ -22,8 +22,8 @@ func TestUpload(t *testing.T) {
 	}))
 	defer server.Close()
 
-	storage := Storage{ProjectURL: server.URL + "/", SecretKey: "service-key"}
-	if err := storage.upload(context.Background(), gzippedSnapshot); err != nil {
+	storage := SupabaseStorage{ProjectURL: server.URL + "/", SecretKey: "service-key"}
+	if err := storage.Upload(context.Background(), gzippedSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if gotRequest.Method != http.MethodPost || gotRequest.URL.Path != "/storage/v1/object/snapshots/snapshot.json.gz" {
@@ -40,13 +40,45 @@ func TestUpload(t *testing.T) {
 	if !bytes.Equal(gotBody, gzippedSnapshot) {
 		t.Errorf("body %v", gotBody)
 	}
-	if gotPublicURL := storage.publicURL(); gotPublicURL != server.URL+"/storage/v1/object/public/snapshots/snapshot.json.gz" {
+	if gotPublicURL := storage.PublicURL(); gotPublicURL != server.URL+"/storage/v1/object/public/snapshots/snapshot.json.gz" {
 		t.Errorf("public URL %s", gotPublicURL)
 	}
 
 	storage.SecretKey = "wrong"
-	if err := storage.upload(context.Background(), gzippedSnapshot); err == nil || !strings.Contains(err.Error(), "401") {
+	if err := storage.Upload(context.Background(), gzippedSnapshot); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("rejected upload: %v", err)
+	}
+}
+
+func TestS3Upload(t *testing.T) {
+	gzippedSnapshot := []byte{0x1f, 0x8b, 1, 2, 3}
+	var gotRequest *http.Request
+	var gotBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		gotRequest, gotBody = request, must(io.ReadAll(request.Body))
+	}))
+	defer server.Close()
+
+	storage := S3Storage{Endpoint: server.URL, Region: "eu-central-1", AccessKeyID: "key-id", SecretAccessKey: "secret"}
+	if err := storage.Upload(context.Background(), gzippedSnapshot); err != nil {
+		t.Fatal(err)
+	}
+	if gotRequest.Method != http.MethodPut || gotRequest.URL.Path != "/snapshots/snapshot.json.gz" {
+		t.Errorf("request %s %s", gotRequest.Method, gotRequest.URL.Path)
+	}
+	if authorization := gotRequest.Header.Get("Authorization"); !strings.HasPrefix(authorization, "AWS4-HMAC-SHA256 Credential=key-id/") {
+		t.Errorf("Authorization = %q", authorization)
+	}
+	for header, want := range map[string]string{"Content-Type": "application/gzip", "Cache-Control": "max-age=3600"} {
+		if gotRequest.Header.Get(header) != want {
+			t.Errorf("%s = %q, want %q", header, gotRequest.Header.Get(header), want)
+		}
+	}
+	if !bytes.Equal(gotBody, gzippedSnapshot) {
+		t.Errorf("body %v", gotBody)
+	}
+	if gotPublicURL := storage.PublicURL(); gotPublicURL != server.URL+"/snapshots/snapshot.json.gz" {
+		t.Errorf("public URL %s", gotPublicURL)
 	}
 }
 
