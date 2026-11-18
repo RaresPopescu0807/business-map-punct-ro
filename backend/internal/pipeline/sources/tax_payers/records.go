@@ -3,22 +3,16 @@ package tax_payers
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
+	"time"
+	_ "time/tzdata" // Europe/Bucharest on any system
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
-// response is ANAF's answer. The arrays are pointers so that an error message, which has
-// neither, is not read as an answer that found nothing.
-type response struct {
-	Found    *[]taxpayerJSON `json:"found"`
-	NotFound *[]number       `json:"notFound"`
-}
-
-// taxpayerJSON holds the fields the pipeline uses; the cache keeps the whole answer.
+// taxpayerJSON holds the fields the pipeline uses; the consumer project keeps the whole answer.
 type taxpayerJSON struct {
 	General struct {
 		CheckedOn         text   `json:"data"`
@@ -91,26 +85,6 @@ func (field *number) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// parseResponse returns the companies an answer found and the CUIs it did not.
-func parseResponse(body []byte) ([]taxpayerJSON, []int32, error) {
-	var decoded response
-	if err := json.Unmarshal(body, &decoded); err != nil || decoded.Found == nil || decoded.NotFound == nil {
-		return nil, nil, fmt.Errorf("not an answer: %q", bodyStart(body))
-	}
-	notFound := make([]int32, len(*decoded.NotFound))
-	for i, cui := range *decoded.NotFound {
-		notFound[i] = int32(cui)
-	}
-	return *decoded.Found, notFound, nil
-}
-
-func bodyStart(body []byte) string {
-	if len(body) > 120 {
-		return string(body[:120]) + "..."
-	}
-	return string(body)
-}
-
 // record is what the pipeline keeps of ANAF's answer about one company.
 type record struct {
 	checkedOn      string // YYYY-MM-DD
@@ -151,22 +125,32 @@ func newRecord(taxpayer *taxpayerJSON) record {
 	}
 }
 
-// answerRecords returns the records of one answer, dated answeredOn when ANAF gives no date,
-// as for every company it does not know.
-func answerRecords(found []taxpayerJSON, notFound []int32, answeredOn string) map[int32]record {
-	records := make(map[int32]record, len(found)+len(notFound))
-	for i := range found {
-		foundRecord := newRecord(&found[i])
-		if foundRecord.checkedOn == "" {
-			foundRecord.checkedOn = answeredOn
-		}
-		records[int32(found[i].General.CUI)] = foundRecord
+// rowRecord returns the record of a row of anaf.taxpayers; a null taxpayer is a company ANAF
+// does not know. Either is dated the day it was asked when ANAF gives no date.
+func rowRecord(taxpayer []byte, askedAt time.Time) (record, error) {
+	askedOn := askedAt.In(bucharest).Format(time.DateOnly)
+	if taxpayer == nil {
+		return record{checkedOn: askedOn}, nil
 	}
-	for _, cui := range notFound {
-		records[cui] = record{checkedOn: answeredOn}
+	var decoded taxpayerJSON
+	if err := json.Unmarshal(taxpayer, &decoded); err != nil {
+		return record{}, err
 	}
-	return records
+	cuiRecord := newRecord(&decoded)
+	if cuiRecord.checkedOn == "" {
+		cuiRecord.checkedOn = askedOn
+	}
+	return cuiRecord, nil
 }
+
+// bucharest is ANAF's time zone.
+var bucharest = func() *time.Location {
+	location, err := time.LoadLocation("Europe/Bucharest")
+	if err != nil {
+		panic(err)
+	}
+	return location
+}()
 
 // stateFlags matches registration states by their whole text: "RELUARE ACTIVITATE" ends a
 // suspension. A state missing here sets no flag, and the step lists it.

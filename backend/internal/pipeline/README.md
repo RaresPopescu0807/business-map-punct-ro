@@ -6,30 +6,30 @@ The pipeline fills `public.companies` and the map snapshot from four public sour
 | --- | --- | --- |
 | ONRC trade register | `data/raw_data/09_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees |
-| ANAF taxpayer service (optional) | its answers, cached in `data/anaf/` (`ANAF_CACHE_DIR`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
+| ANAF taxpayer service (optional) | its answers, in the consumer Supabase project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 
 ```
 pipeline import    [-dry-run] [-report path] [-anaf]   # steps 1-5
 pipeline snapshot                                      # steps 6-7
 pipeline all       [-dry-run] [-report path] [-anaf]   # steps 1-7
-pipeline anaf      [-anaf-limit n]                     # step 1, then fills ANAF's cache
+pipeline anaf      [-anaf-limit n] [-anaf-max-age d]   # step 1, then queues the companies for ANAF
 ```
 
 `make pipeline-import ARGS=-dry-run` runs a command through the Makefile. `-dry-run`
 runs steps 1-4, placing every company and writing the report without a database
 (`DATABASE_URL` is not needed), and `all -dry-run` stops there too.
 
-Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from a cache of its
-answers (`data/anaf/`); it never asks ANAF itself. The cache is built beforehand by
-`pipeline anaf` (`make pipeline-anaf`), which asks ANAF about the companies the cache has
-no answer about: nearly three hours the first time, resumable, and with no database or
-map. To refresh every answer, delete the cache and run it again. `-anaf-limit n` looks
-only at the first n companies by CUI: a test, or a first part of the long fetch.
+Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the consumer Supabase
+project; the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is the
+producer: it queues the companies without an answer, and returns at once. The consumer
+project asks ANAF about them in the background, nearly four hours for every company (see
+"ANAF consumer project" below). `-anaf-max-age 720h` also queues the companies answered
+more than 30 days ago; `-anaf-limit n` looks only at the first n companies by CUI.
 
 Without `-anaf`, every company is stored without status (`anaf_flags` 0) and placed by the
-register's address alone, as before the step existed. With it, a company the cache has no
-answer about is stored without status too, and the step says how to fetch it.
+register's address alone, as before the step existed. With it, a company without an answer
+yet is stored without status too, and the step says how to queue it.
 
 ## Steps
 
@@ -68,15 +68,29 @@ companies were read and placed, before anything is written.
 
 ### 2. Read taxpayer status
 
-`sources/tax_payers/` is the only code that knows about ANAF's taxpayer service
-(`PlatitorTvaRest` v9, public, without authentication). It asks about 100 companies per
-request, one request at a time and at least 1.1 s apart, as ANAF allows one a second
-(`client.go`); a request that fails, times out, or comes back as anything but ANAF's
-answer about exactly those companies (its firewall answers with an HTML page at times) is
-tried again after 5 s, 15 s, 1 min and 5 min, and then the fetch stops. Every answer is
-kept whole, gzipped, one file per request (`cache.go`), so a fetch interrupted at any
-moment, by Ctrl-C or a failure, resumes when it is run again, and a later feature needs no
-new fetch. Only what the pipeline uses is read back (`records.go`).
+`sources/tax_payers/` reads the newest answer about each company from the consumer
+project's `anaf.taxpayers` view (`tax_payers.go`), and only what the pipeline uses of it
+(`records.go`).
+
+#### ANAF consumer project
+
+A second Supabase project asks ANAF's taxpayer service (`PlatitorTvaRest` v9, public,
+without authentication), all in SQL (`consumer/supabase/migrations/`):
+
+- `anaf.request_taxpayers(cuis, answered_since)`, the producer, puts on the pgmq queue
+  `anaf_taxpayers` the CUIs with no answer since `answered_since` and not already queued.
+- `anaf.ask_anaf()`, the consumer, run by pg_cron every minute for 50 s, asks about 100
+  queued CUIs per request, at least 1.1 s apart, as ANAF allows one a second. A request
+  that fails, times out, or comes back as anything but ANAF's answer about exactly those
+  CUIs (its firewall answers with an HTML page at times) ends the run; its CUIs are tried
+  again 5 minutes later, and after five tries are archived in `pgmq.a_anaf_taxpayers`
+  until the next `pipeline anaf` queues them again.
+- `anaf.answers` keeps each answer whole, one row per request, so a later feature needs
+  no new fetch; `anaf.taxpayers` shows the newest answer about each CUI. An answer is
+  deleted once every CUI in it has a newer one: ANAF's answer already dates the VAT
+  periods and the inactive and VAT-on-collection changes, so older answers would only
+  add earlier addresses, names and CAEN codes. All the answers take about 250 MB (2 GB
+  of JSON, compressed by Postgres).
 
 From each company's newest answer it sets (`apply.go`):
 
@@ -98,7 +112,7 @@ From each company's newest answer it sets (`apply.go`):
 
 It also gives the geocoder ANAF's seat and, when it differs, the fiscal domicile, parsed
 as register addresses (`../address/anaf.go`): ANAF uses the register's words, and only
-writes the parts of a locality without commas ("Sat X Com. Y"). Phone numbers, IBANs and the rest of the answers stay in the cache.
+writes the parts of a locality without commas ("Sat X Com. Y"). Phone numbers, IBANs and the rest of the answers stay in the consumer project.
 
 ### 3. Load map
 

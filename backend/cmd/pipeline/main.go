@@ -1,12 +1,12 @@
 // Command pipeline rebuilds the companies table and the map snapshot:
 //
 //	pipeline import    read the ONRC register and ANAF financial statements (and, with -anaf,
-//	                   ANAF's cached taxpayer status), place the companies on the map from
+//	                   ANAF's taxpayer status from the consumer project), place the companies on the map from
 //	                   their address and OpenStreetMap, and recreate the companies table
 //	pipeline snapshot  refresh the web app's filters, rebuild the map snapshot and upload
 //	                   it to Supabase Storage
 //	pipeline all       import and snapshot in sequence
-//	pipeline anaf      fill ANAF's taxpayer cache (nearly three hours the first time; resumable)
+//	pipeline anaf      queue the companies for the consumer project, which asks ANAF about them
 //
 // The steps of each command are listed in internal/pipeline. Input and output paths come
 // from the environment (see internal/config).
@@ -24,7 +24,6 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/db"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/snapshot"
-	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources/tax_payers"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
@@ -49,7 +48,7 @@ commands:
   import     load and place the companies, and recreate the companies table with them
   snapshot   refresh the filters, rebuild the map snapshot and upload it
   all        import and snapshot in sequence
-  anaf       ask ANAF's taxpayer service about the companies, into its cache
+  anaf       queue the companies for the consumer project, which asks ANAF about them
 
 run "pipeline <command> -h" for the flags of a command`)
 }
@@ -58,7 +57,6 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	commandFlags := flag.NewFlagSet(command, flag.ExitOnError)
 	pipelineOptions := pipeline.Options{
 		ONRCPath: configuration.ONRCPath, FinancialsDir: configuration.FinancialsDir, OSMPath: configuration.OSMPath,
-		Taxpayers:         tax_payers.Options{CacheDir: configuration.ANAFCacheDir},
 		GeocodeReportPath: configuration.GeocodeReportPath, SnapshotPath: configuration.SnapshotPath,
 		SnapshotStorage: snapshot.Storage{ProjectURL: configuration.SupabaseURL, SecretKey: configuration.SupabaseSecretKey},
 	}
@@ -66,9 +64,10 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	case "import", "all":
 		commandFlags.BoolVar(&pipelineOptions.DryRun, "dry-run", false, "place the companies and report, without writing them")
 		commandFlags.StringVar(&pipelineOptions.GeocodeReportPath, "report", pipelineOptions.GeocodeReportPath, `per-company CSV report, "" for none`)
-		commandFlags.BoolVar(&pipelineOptions.WithANAF, "anaf", false, "also read ANAF's taxpayer status, from the cache that the anaf command builds")
+		commandFlags.BoolVar(&pipelineOptions.WithANAF, "anaf", false, "also read ANAF's taxpayer status from the consumer project")
 	case "anaf":
-		commandFlags.IntVar(&pipelineOptions.Taxpayers.Limit, "anaf-limit", 0, "ask only about the first this many companies by CUI, 0 for all")
+		commandFlags.IntVar(&pipelineOptions.Taxpayers.Limit, "anaf-limit", 0, "queue only the first this many companies by CUI, 0 for all")
+		commandFlags.DurationVar(&pipelineOptions.Taxpayers.MaxAge, "anaf-max-age", 0, "queue again the companies answered longer ago, e.g. 720h; 0 keeps every answer")
 	case "snapshot":
 	default:
 		usage()
@@ -76,11 +75,22 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	}
 	_ = commandFlags.Parse(commandArgs)
 
+	if command == "anaf" || pipelineOptions.WithANAF {
+		if configuration.ConsumerDatabaseURL == "" {
+			return fmt.Errorf("DATABASE_URL_CONSUMER is not set")
+		}
+		consumerDB, err := db.Open(ctx, configuration.ConsumerDatabaseURL)
+		if err != nil {
+			return err
+		}
+		defer consumerDB.Close()
+		pipelineOptions.ConsumerDB = consumerDB
+	}
 	if command == "anaf" {
 		return pipeline.Run(ctx, pipeline.Taxpayers(pipelineOptions)...)
 	}
 	if pipelineOptions.DryRun {
-		// A dry run touches no database and writes no snapshot.
+		// A dry run writes no database and no snapshot; with -anaf it reads the consumer project.
 		if err := pipeline.Run(ctx, pipeline.Import(nil, pipelineOptions)...); err != nil {
 			return err
 		}
