@@ -22,7 +22,7 @@ func TestSteps(t *testing.T) {
 		{"import -dry-run", Import(nil, Options{DryRun: true}), []string{"read companies", "load map", "place companies"}},
 		{"import", Import(nil, Options{}), []string{"read companies", "load map", "place companies", "store companies"}},
 		{"import -dry-run -anaf", Import(nil, Options{WithANAF: true, DryRun: true}), []string{"read companies", "read taxpayer status", "load map", "place companies"}},
-		{"anaf", Taxpayers(Options{}), []string{"read companies", "ask ANAF"}},
+		{"anaf", Taxpayers(Options{}), []string{"read companies", "queue for ANAF"}},
 	}
 	for _, tt := range tests {
 		if got := stepLabels(tt.steps); !slices.Equal(got, tt.want) {

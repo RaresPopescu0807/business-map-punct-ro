@@ -2,22 +2,24 @@
 // sources, in these steps (see README.md):
 //
 //	import    1. read companies         the register and the financial statements (sources/)
-//	          2. read taxpayer status   ANAF's answers, from its cache (sources/tax_payers/);
-//	                                    only with -anaf
+//	          2. read taxpayer status   ANAF's answers, from the consumer project
+//	                                    (sources/tax_payers/); only with -anaf
 //	          3. load map               OSM's boundaries, streets and houses (sources/osm/),
 //	                                    indexed by UAT (places/)
 //	          4. place companies        each company's address on the map (geocode/)
 //	          5. store companies        recreate the companies table with them (../repository)
 //	snapshot  6. refresh filters        the web app's copy of the filter columns (../repository)
 //	          7. publish snapshot       the map's locations, written and uploaded (snapshot/)
-//	anaf      1. read companies, 2. ask ANAF about those the cache lacks (nearly three
-//	          hours the first time)
+//	anaf      1. read companies, 2. queue those without an answer for the consumer
+//	          project, which asks ANAF about them (nearly four hours the first time)
 package pipeline
 
 import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
@@ -32,8 +34,9 @@ type Options struct {
 	FinancialsDir     string // ANAF financial statements, *AN<year>.txt
 	OSMPath           string // OpenStreetMap extract of Romania, .osm.pbf
 	Taxpayers         tax_payers.Options
-	WithANAF          bool   // -anaf: read ANAF's taxpayer status from its cache
-	GeocodeReportPath string // per-company geocoding report, "" for none
+	WithANAF          bool     // -anaf: read ANAF's taxpayer status from the consumer project
+	ConsumerDB        *sqlx.DB // the consumer project's database, for -anaf and `pipeline anaf`
+	GeocodeReportPath string   // per-company geocoding report, "" for none
 	SnapshotPath      string
 	SnapshotStorage   snapshot.Storage
 	DryRun            bool // place the companies and report, without a database (the repository may be nil)
@@ -54,10 +57,10 @@ func Import(repo *repository.Repository, options Options) []Step {
 	var placesIndex *places.Index
 	importSteps := []Step{readCompanies(&companies, options)}
 	if !options.WithANAF {
-		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the cache that `pipeline anaf` builds")
+		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the consumer project, which `pipeline anaf` fills")
 	} else {
-		importSteps = append(importSteps, Step{"read taxpayer status", func(context.Context) (err error) {
-			anafAddresses, err = tax_payers.Read(companies, options.Taxpayers.CacheDir)
+		importSteps = append(importSteps, Step{"read taxpayer status", func(ctx context.Context) (err error) {
+			anafAddresses, err = tax_payers.Read(ctx, options.ConsumerDB, companies)
 			return err
 		}})
 	}
@@ -78,13 +81,13 @@ func Import(repo *repository.Repository, options Options) []Step {
 	}})
 }
 
-// Taxpayers returns the steps of `pipeline anaf`, which need no database and no map.
+// Taxpayers returns the steps of `pipeline anaf`, which need only the consumer project.
 func Taxpayers(options Options) []Step {
 	var companies []repository.Company
 	return []Step{
 		readCompanies(&companies, options),
-		{"ask ANAF", func(ctx context.Context) error {
-			return tax_payers.Fetch(ctx, companies, options.Taxpayers)
+		{"queue for ANAF", func(ctx context.Context) error {
+			return tax_payers.Request(ctx, options.ConsumerDB, companies, options.Taxpayers)
 		}},
 	}
 }

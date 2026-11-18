@@ -103,15 +103,11 @@ func TestDomicilesOfTheSample(t *testing.T) {
 			NotFound []number
 		}
 		readJSON(t, batchPath, &batch)
-		for cui, cuiRecord := range answerRecords(batch.Found, nil, "2026-11-12") {
-			records[cui] = cuiRecord
-		}
+		addRecords(records, batch.Found)
 	}
 	var largest []taxpayerJSON
 	readJSON(t, filepath.Join(directory, "top1000_found.json"), &largest)
-	for cui, cuiRecord := range answerRecords(largest, nil, "2026-11-12") {
-		records[cui] = cuiRecord
-	}
+	addRecords(records, largest)
 
 	var companies []repository.Company
 	for cui := range records {
@@ -127,6 +123,12 @@ func TestDomicilesOfTheSample(t *testing.T) {
 	// About 1% really differ.
 	if share := 100 * float64(domiciles) / float64(len(companies)); share < 0.5 || share > 3 {
 		t.Errorf("a fiscal domicile stored for %.2f%% of the companies, want 0.5%% to 3%%", share)
+	}
+}
+
+func addRecords(records map[int32]record, found []taxpayerJSON) {
+	for i := range found {
+		records[int32(found[i].General.CUI)] = newRecord(&found[i])
 	}
 }
 

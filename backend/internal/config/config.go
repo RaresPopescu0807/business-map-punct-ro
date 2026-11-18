@@ -8,7 +8,8 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string
+	DatabaseURL         string
+	ConsumerDatabaseURL string // DATABASE_URL_CONSUMER: the project that asks ANAF and keeps its answers
 
 	// Supabase project the snapshot is uploaded to (Storage); without a secret key the
 	// snapshot is only written to SnapshotPath.
@@ -19,7 +20,6 @@ type Config struct {
 	ONRCPath      string // ONRC register export, od_firme.csv
 	FinancialsDir string // ANAF financial statements, *AN<year>.txt
 	OSMPath       string // OpenStreetMap extract of Romania, .osm.pbf
-	ANAFCacheDir  string // answers of ANAF's taxpayer service
 
 	// Pipeline outputs.
 	SnapshotPath      string // map snapshot, also uploaded to Supabase Storage
@@ -34,15 +34,15 @@ func LoadConfig() *Config {
 	}
 
 	return &Config{
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		SupabaseURL:       os.Getenv("SUPABASE_URL"),
-		SupabaseSecretKey: getEnvOrDefault("SUPABASE_SECRET_KEY", os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),
-		ONRCPath:          pathFromEnv("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv"),
-		FinancialsDir:     pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
-		OSMPath:           pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
-		ANAFCacheDir:      pathFromEnv("ANAF_CACHE_DIR", "data/anaf"),
-		SnapshotPath:      pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
-		GeocodeReportPath: pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
+		DatabaseURL:         os.Getenv("DATABASE_URL"),
+		ConsumerDatabaseURL: os.Getenv("DATABASE_URL_CONSUMER"),
+		SupabaseURL:         os.Getenv("SUPABASE_URL"),
+		SupabaseSecretKey:   getEnvOrDefault("SUPABASE_SECRET_KEY", os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),
+		ONRCPath:            pathFromEnv("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv"),
+		FinancialsDir:       pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
+		OSMPath:             pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
+		SnapshotPath:        pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
+		GeocodeReportPath:   pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
 	}
 }
 

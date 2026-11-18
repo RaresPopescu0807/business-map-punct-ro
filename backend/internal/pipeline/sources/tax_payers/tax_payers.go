@@ -1,22 +1,24 @@
-// Package tax_payers asks ANAF's taxpayer service about every company, caches the answers,
-// and sets on each company its VAT and fiscal status, current CAEN code, postal code and
-// fiscal domicile. It also returns ANAF's addresses of each company for the geocoder.
+// Package tax_payers reads ANAF's taxpayer answers from the consumer project's database and
+// sets on each company its VAT and fiscal status, current CAEN code, postal code and fiscal
+// domicile. It also returns ANAF's addresses of each company for the geocoder. The consumer
+// project asks ANAF itself (consumer/supabase/migrations); Request only queues the companies.
 package tax_payers
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
 type Options struct {
-	CacheDir string
-	Limit    int // Fetch looks only at the first Limit companies by CUI; 0 for all
+	Limit  int           // Request queues only the first Limit companies by CUI; 0 for all
+	MaxAge time.Duration // Request queues again the companies answered longer ago; 0 keeps every answer
 }
 
 // Addresses are ANAF's addresses of a company. FiscalDomicile is nil when it is the seat.
@@ -25,13 +27,15 @@ type Addresses struct {
 	FiscalDomicile *address.Address
 }
 
-// Read sets each company's ANAF fields from the cache, and returns ANAF's addresses of each
-// company, in the order of companies.
-func Read(companies []repository.Company, cacheDir string) ([]Addresses, error) {
-	records, err := loadCache(cacheDir)
+// Read sets each company's ANAF fields from the newest answer about it, and returns ANAF's
+// addresses of each company, in the order of companies.
+func Read(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Company) ([]Addresses, error) {
+	readStarted := time.Now()
+	records, err := readRecords(ctx, consumerDB)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read the answers: %w", err)
 	}
+	fmt.Printf("    %d answers about companies, read in %v\n", len(records), time.Since(readStarted).Round(time.Millisecond))
 	missing := 0
 	for _, company := range companies {
 		if _, ok := records[company.CUI]; !ok {
@@ -39,92 +43,68 @@ func Read(companies []repository.Company, cacheDir string) ([]Addresses, error) 
 		}
 	}
 	if missing > 0 {
-		fmt.Printf("    %d companies without an answer get no status: `pipeline anaf` (make pipeline-anaf) asks ANAF about them, about %v\n",
-			missing, fetchTime(missing))
+		fmt.Printf("    %d companies without an answer get no status: `pipeline anaf` (make pipeline-anaf) queues them\n", missing)
 	}
 	return apply(companies, records), nil
 }
 
-// Fetch asks ANAF about the companies the cache has no answer about. It caches each answer
-// as it arrives, so an interrupted fetch resumes where it stopped.
-func Fetch(ctx context.Context, companies []repository.Company, options Options) error {
-	return fetch(ctx, companies, options, newClient())
+func readRecords(ctx context.Context, consumerDB *sqlx.DB) (map[int32]record, error) {
+	rows, err := consumerDB.QueryContext(ctx, "select cui, asked_at, taxpayer from anaf.taxpayers")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	records := map[int32]record{}
+	for rows.Next() {
+		var cui int32
+		var askedAt time.Time
+		var taxpayer []byte
+		if err := rows.Scan(&cui, &askedAt, &taxpayer); err != nil {
+			return nil, err
+		}
+		if records[cui], err = rowRecord(taxpayer, askedAt); err != nil {
+			return nil, fmt.Errorf("CUI %d: %w", cui, err)
+		}
+	}
+	return records, rows.Err()
 }
 
-const resumeHint = "the answers so far are cached, run it again to resume"
-
-func fetch(ctx context.Context, companies []repository.Company, options Options, service fetcher) error {
-	records, err := loadCache(options.CacheDir)
+// Request queues the companies without a recent enough answer for the consumer project, which
+// asks ANAF about 100 of them a request, about one request a second.
+func Request(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Company, options Options) error {
+	cuis := requestedCUIs(companies, options.Limit)
+	var answeredSince *time.Time
+	if options.MaxAge > 0 {
+		since := time.Now().Add(-options.MaxAge)
+		answeredSince = &since
+	}
+	var queued, waiting int64
+	err := consumerDB.QueryRowContext(ctx,
+		"select anaf.request_taxpayers($1, coalesce($2::timestamptz, '-infinity')), (select queue_length from pgmq.metrics('anaf_taxpayers'))",
+		cuis, answeredSince).Scan(&queued, &waiting)
 	if err != nil {
 		return err
 	}
-	cuis := missingCUIs(companies, records, options.Limit)
-	requests := (len(cuis) + maxBatch - 1) / maxBatch
-	if requests == 0 {
-		fmt.Println("    nothing to ask ANAF: every company has an answer")
-		return nil
-	}
-	fmt.Printf("    asking ANAF about %d companies: %d requests, about %v\n", len(cuis), requests, fetchTime(len(cuis)))
-
-	interrupted := func(done int) error {
-		return fmt.Errorf("interrupted after %d of %d requests; %s", done, requests, resumeHint)
-	}
-	answerCache := cache{directory: options.CacheDir}
-	fetchStarted := time.Now()
-	for request := range requests {
-		if ctx.Err() != nil {
-			return interrupted(request)
-		}
-		batch := cuis[request*maxBatch : min((request+1)*maxBatch, len(cuis))]
-		cuiAnswer, err := service.ask(ctx, batch)
-		if errors.Is(err, context.Canceled) {
-			return interrupted(request)
-		}
-		if err != nil {
-			return fmt.Errorf("request %d of %d, CUIs %d to %d: %w; %s", request+1, requests, batch[0], batch[len(batch)-1], err, resumeHint)
-		}
-		if err := answerCache.write(cuiAnswer.askedAt, batch, cuiAnswer.body); err != nil {
-			return fmt.Errorf("cache the answer about CUIs %d to %d: %w", batch[0], batch[len(batch)-1], err)
-		}
-		if done := request + 1; done%100 == 0 && done < requests {
-			fmt.Printf("    %d of %d requests, about %v left\n", done, requests, fetchTime(len(cuis)-done*maxBatch))
-		}
-	}
-	fmt.Printf("    asked ANAF %d times in %v\n", requests, time.Since(fetchStarted).Round(time.Second))
+	fmt.Printf("    %d companies queued; %d waiting in all, answered in about %v\n", queued, waiting, answerTime(waiting))
 	return nil
 }
 
-func loadCache(cacheDir string) (map[int32]record, error) {
-	loadStarted := time.Now()
-	records, err := cache{directory: cacheDir}.load()
-	if err != nil {
-		return nil, fmt.Errorf("read the cache: %w", err)
-	}
-	fmt.Printf("    %d answers about companies in %s, read in %v\n", len(records), cacheDir, time.Since(loadStarted).Round(time.Millisecond))
-	return records, nil
-}
-
-// missingCUIs returns, in CUI order, the companies without an answer.
-func missingCUIs(companies []repository.Company, records map[int32]record, limit int) []int32 {
-	companyCUIs := make([]int32, len(companies))
+// requestedCUIs returns the companies' CUIs in order, the first limit of them when limit > 0.
+func requestedCUIs(companies []repository.Company, limit int) []int64 {
+	cuis := make([]int64, len(companies))
 	for i, company := range companies {
-		companyCUIs[i] = company.CUI
+		cuis[i] = int64(company.CUI)
 	}
-	slices.Sort(companyCUIs)
-	if limit > 0 && len(companyCUIs) > limit {
-		fmt.Printf("    -anaf-limit %d: only the first %d companies by CUI, of %d\n", limit, limit, len(companyCUIs))
-		companyCUIs = companyCUIs[:limit]
-	}
-	var cuis []int32
-	for _, cui := range companyCUIs {
-		if _, ok := records[cui]; !ok {
-			cuis = append(cuis, cui)
-		}
+	slices.Sort(cuis)
+	if limit > 0 && len(cuis) > limit {
+		fmt.Printf("    -anaf-limit %d: only the first %d companies by CUI, of %d\n", limit, limit, len(cuis))
+		cuis = cuis[:limit]
 	}
 	return cuis
 }
 
-func fetchTime(companyCount int) time.Duration {
-	requests := (companyCount + maxBatch - 1) / maxBatch
-	return (time.Duration(requests) * minInterval).Round(time.Second)
+// answerTime is how long the consumer takes: 100 companies a request, 1.1 s apart, 50 s a minute.
+func answerTime(companyCount int64) time.Duration {
+	requests := (companyCount + 99) / 100
+	return (time.Duration(requests) * 1100 * time.Millisecond * 60 / 50).Round(time.Second)
 }
