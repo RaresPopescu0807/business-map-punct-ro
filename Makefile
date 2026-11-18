@@ -34,8 +34,8 @@ pipeline-snapshot: build-go
 pipeline-all: build-go
 	./bin/pipeline all $(ARGS)
 
-# Ask ANAF's taxpayer service about the companies, into data/anaf (nearly three hours the
-# first time; resumable, and it touches nothing but the cache)
+# Queue the companies for the consumer Supabase project, which asks ANAF's taxpayer service
+# about them in the background
 pipeline-anaf: build-go
 	./bin/pipeline anaf $(ARGS)
 

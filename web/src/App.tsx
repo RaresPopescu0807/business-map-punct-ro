@@ -7,14 +7,12 @@ import { CompanyModal } from './components/modal/CompanyModal';
 import type { CountyInfo, SectorInfo } from './lib/counties';
 import type { CompanyDetails, FilterState, MapTheme, MapViewState, SearchResult } from './lib/types';
 import { decodeLocations, filterArgs, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
-import { supabase } from './lib/supabase';
+import { backend } from './lib/backend';
 import { Loader2 } from 'lucide-react';
 
 // The map snapshot: every location with companies and the totals, gzipped JSON in the format
-// of decodeLocations, uploaded to Supabase Storage by the pipeline's snapshot stage.
-const SNAPSHOT_URL =
-  import.meta.env.VITE_SNAPSHOT_URL ||
-  supabase.storage.from('snapshots').getPublicUrl('snapshot.json.gz').data.publicUrl;
+// of decodeLocations, uploaded to the backend's storage by the pipeline's snapshot stage.
+const SNAPSHOT_URL = import.meta.env.VITE_SNAPSHOT_URL || backend.snapshotUrl;
 
 // readSnapshot parses the snapshot whether it is served with Content-Encoding: gzip
 // (the browser has already decompressed it) or as a plain .gz file, as Storage does.
@@ -132,7 +130,7 @@ export const App: React.FC = () => {
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [filtering, setFiltering] = useState<boolean>(false);
 
-  // 1. Initial snapshot loading from Supabase Storage
+  // 1. Initial snapshot loading from the backend's storage
   useEffect(() => {
     async function loadSnapshot() {
       try {
@@ -162,8 +160,7 @@ export const App: React.FC = () => {
     const timer = setTimeout(async () => {
       setFiltering(true);
       try {
-        const { data, error } = await supabase.rpc('filter_companies', activeFilter);
-        if (error) throw error;
+        const data = await backend.filterCompanies(activeFilter);
         if (!stale) setFiltered(decodeLocations(data));
       } catch (err) {
         console.error('Filter error:', err);
@@ -194,14 +191,7 @@ export const App: React.FC = () => {
     if (cached && (cached.complete || !full)) return cached.companies;
 
     const limit = full ? LOCATION_LIMIT : PREVIEW_LIMIT;
-    const { data, error } = await supabase.rpc('businesses_at_location', {
-      p_lat: location.lat,
-      p_lon: location.lon,
-      p_limit: limit,
-      ...activeFilter,
-    });
-    if (error) throw error;
-    const companies = (data ?? []) as CompanyDetails[];
+    const companies = await backend.companiesAt(location, limit, activeFilter);
     if (locationCache.current.size > LOCATION_CACHE_SIZE) locationCache.current.clear();
     locationCache.current.set(cacheKey, { companies, complete: full || companies.length < limit });
     return companies;
@@ -218,7 +208,7 @@ export const App: React.FC = () => {
         setSelectedCui(null); // Map click: always start at index 0 (top company by turnover)
       }
     } catch (err) {
-      console.error('Error fetching point details from Supabase:', err);
+      console.error('Error fetching point details:', err);
     }
   }, [fetchLocation]);
 
@@ -229,13 +219,13 @@ export const App: React.FC = () => {
         setViewState(viewAt(company.lon, company.lat, COMPANY_ZOOM));
       }
 
-      const { data, error } = await supabase.rpc('businesses_at_location', { p_cui: company.cui });
-      if (!error && data && data.length > 0) {
-        setSelectedCompanies(data as CompanyDetails[]);
+      const companies = await backend.companiesAtCompany(company.cui);
+      if (companies.length > 0) {
+        setSelectedCompanies(companies);
         setSelectedCui(company.cui);
       }
     } catch (err) {
-      console.error('Search select error from Supabase:', err);
+      console.error('Search select error:', err);
     }
   }, []);
 

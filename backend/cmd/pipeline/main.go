@@ -58,7 +58,15 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	pipelineOptions := pipeline.Options{
 		ONRCPath: configuration.ONRCPath, FinancialsDir: configuration.FinancialsDir, OSMPath: configuration.OSMPath,
 		GeocodeReportPath: configuration.GeocodeReportPath, SnapshotPath: configuration.SnapshotPath,
-		SnapshotStorage: snapshot.Storage{ProjectURL: configuration.SupabaseURL, SecretKey: configuration.SupabaseSecretKey},
+	}
+	switch {
+	case configuration.Backend == "neon" && configuration.S3AccessKeyID != "":
+		pipelineOptions.SnapshotStorage = snapshot.S3Storage{
+			Endpoint: configuration.S3Endpoint, Region: configuration.S3Region,
+			AccessKeyID: configuration.S3AccessKeyID, SecretAccessKey: configuration.S3SecretAccessKey,
+		}
+	case configuration.Backend != "neon" && configuration.SupabaseSecretKey != "":
+		pipelineOptions.SnapshotStorage = snapshot.SupabaseStorage{ProjectURL: configuration.SupabaseURL, SecretKey: configuration.SupabaseSecretKey}
 	}
 	switch command {
 	case "import", "all":
@@ -96,6 +104,9 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 		}
 		fmt.Println("dry run: nothing written")
 		return nil
+	}
+	if configuration.DatabaseURL == "" && configuration.Backend == "neon" {
+		return fmt.Errorf("DATABASE_URL_UNPOOLED is not set in neon/.env")
 	}
 	if configuration.DatabaseURL == "" {
 		return fmt.Errorf("DATABASE_URL is not set")

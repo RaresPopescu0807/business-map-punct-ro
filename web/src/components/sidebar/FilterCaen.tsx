@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Briefcase } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
+import { backend } from '../../lib/backend';
 import type { CaenItem, FilterState } from '../../lib/types';
 import { CONTROL_CLASS, Field, FilterHeading, OptionButton, SELECT_CLASS } from './fields';
 
@@ -36,14 +36,10 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
 
   useEffect(() => {
     if (caenLists[revision]) return;
-    supabase
-      .from('caen_codes')
-      .select('section_code, section_name, division_code, division_name')
-      .eq('version', revision)
-      .then(({ data, error }) => {
-        if (error) console.error('Failed to load the CAEN codes:', error);
-        else setCaenLists((lists) => ({ ...lists, [revision]: data }));
-      });
+    backend
+      .caenCodes(revision)
+      .then((items) => setCaenLists((lists) => ({ ...lists, [revision]: items })))
+      .catch((error) => console.error('Failed to load the CAEN codes:', error));
   }, [revision, caenLists]);
 
   const caenList = useMemo(() => caenLists[revision] ?? [], [caenLists, revision]);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, Loader2, MapPin } from 'lucide-react';
-import { supabase } from '../../lib/supabase';
+import { backend } from '../../lib/backend';
 import { formatRON } from '../../lib/format';
 import type { SearchResult } from '../../lib/types';
 
@@ -41,17 +41,10 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const { data, error } = await supabase.rpc('search_companies', {
-          p_query: query.trim(),
-          p_limit: MAX_RESULTS,
-        });
-
-        if (!error && data) {
-          setResults(data);
-          setIsOpen(true);
-        }
+        setResults(await backend.searchCompanies(query.trim(), MAX_RESULTS));
+        setIsOpen(true);
       } catch (err) {
-        console.error('Search error from Supabase:', err);
+        console.error('Search error:', err);
       } finally {
         setLoading(false);
       }
