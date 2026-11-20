@@ -19,6 +19,24 @@ export interface CompanyDetails {
   anaf_verificat_la: string; // YYYY-MM-DD
   domiciliu_fiscal: string; // only when it is not the registered seat
   dist_meters?: number;
+  datorii: number; // the year's debts, rounded to thousands except in the company's latest year
+  capitaluri_negative: boolean; // negative equity in the year's statement
+  // The balance sheet, only for the company's latest year; null otherwise and for 0.
+  active_imobilizate: number | null;
+  active_circulante: number | null;
+  capitaluri_proprii: number | null;
+  venituri_totale: number | null;
+  cheltuieli_totale: number | null;
+}
+
+// A company's numbers in one year, from company_history.
+export interface CompanyYear {
+  an: number;
+  cifra_afaceri: number;
+  rezultat_net: number;
+  numar_salariati: number;
+  datorii: number;
+  anaf_flags: number; // the year's ANAF_FLAGS bits
 }
 
 // The same bits as repository.ANAF* in the backend.
@@ -32,6 +50,9 @@ export const ANAF_FLAGS = {
   eFactura: 64,
   vatOnCollection: 128,
   placedAtFiscalDomicile: 256,
+  foreignCapital: 512, // wholly or partly
+  stateCapital: 1024,
+  negativeEquity: 2048, // in the year's statement
 } as const;
 
 /** A search_companies result. */
@@ -65,7 +86,10 @@ export interface FilterState {
   profitOnly: boolean;
   lossOnly: boolean;
   vatOnly: boolean;
+  nonVatOnly: boolean;
   activeOnly: boolean; // not inactive, suspended, winding up or struck off
+  foreignCapital: boolean; // owned wholly or partly by foreign capital
+  negativeEquity: boolean; // negative equity in the year's statement
 }
 
 export interface MapViewState {

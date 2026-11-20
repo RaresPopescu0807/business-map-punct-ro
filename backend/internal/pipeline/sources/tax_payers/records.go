@@ -21,9 +21,14 @@ type taxpayerJSON struct {
 		RegistrationState text   `json:"stare_inregistrare"`
 		EFactura          flag   `json:"statusRO_e_Factura"`
 		CAEN              text   `json:"cod_CAEN"`
+		Ownership         text   `json:"forma_de_proprietate"` // "PROPR.PRIVATA-CAPITAL PRIVAT STRAIN", ...
 	} `json:"date_generale"`
 	VAT struct {
 		Registered flag `json:"scpTVA"`
+		Periods    []struct {
+			From text `json:"data_inceput_ScpTVA"`
+			To   text `json:"data_sfarsit_ScpTVA"` // "" while it lasts
+		} `json:"perioade_TVA"`
 	} `json:"inregistrare_scop_Tva"`
 	VATOnCollection struct {
 		Registered flag `json:"statusTvaIncasare"`
@@ -93,6 +98,7 @@ type record struct {
 	caen           string
 	seat, domicile anafAddress
 	domicileLine   string // the fiscal domicile in one line, with the block the fields above lack
+	vatPeriods     []repository.DateRange
 }
 
 func (cuiRecord record) found() bool {
@@ -122,10 +128,21 @@ func newRecord(taxpayer *taxpayerJSON) record {
 			string(domicile.County), string(domicile.Locality), string(domicile.Street), string(domicile.Number), string(domicile.Postcode),
 		},
 		domicileLine: strings.TrimSpace(string(taxpayer.General.Address)),
+		vatPeriods:   vatPeriods(taxpayer),
 	}
 }
 
-// rowRecord returns the record of a row of anaf.taxpayers; a null taxpayer is a company ANAF
+func vatPeriods(taxpayer *taxpayerJSON) []repository.DateRange {
+	var periods []repository.DateRange
+	for _, period := range taxpayer.VAT.Periods {
+		if from := strings.TrimSpace(string(period.From)); from != "" {
+			periods = append(periods, repository.DateRange{From: from, To: strings.TrimSpace(string(period.To))})
+		}
+	}
+	return periods
+}
+
+// rowRecord returns the record of one answer about a company; a null taxpayer is a company ANAF
 // does not know. Either is dated the day it was asked when ANAF gives no date.
 func rowRecord(taxpayer []byte, askedAt time.Time) (record, error) {
 	askedOn := askedAt.In(bucharest).Format(time.DateOnly)
@@ -167,6 +184,13 @@ func classify(taxpayer *taxpayerJSON) (flags int16, state string) {
 	state, _, _ = strings.Cut(string(taxpayer.General.RegistrationState), " din data")
 	state = strings.TrimSpace(state)
 	flags = repository.ANAFFound | stateFlags[state]
+	// Wholly or partly: "...AUTOHTON SI STRAIN", "PROPR.MIXTA-DE STAT SI PRIVAT AUTOHTON".
+	if ownership := string(taxpayer.General.Ownership); strings.Contains(ownership, "STRAIN") {
+		flags |= repository.ANAFForeignCapital
+	}
+	if strings.Contains(string(taxpayer.General.Ownership), "DE STAT") {
+		flags |= repository.ANAFStateCapital
+	}
 	for _, bit := range []struct {
 		set  flag
 		flag int16

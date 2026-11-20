@@ -17,43 +17,66 @@ import (
 // format (e.g. WEB_UU_AN2025.txt, WEB_BL_BS_SL_AN2025.txt), all with the header
 // CUI,CAEN,I1..I20. The indicators the map uses are:
 //
-//	I13 net turnover, I18 net profit, I19 net loss, I20 average number of employees.
+//	I1 fixed assets, I2 current assets, I7 debts, I10 equity, I13 net turnover,
+//	I14 total revenue, I15 total expenses, I18 net profit, I19 net loss,
+//	I20 average number of employees.
 //
 // The reporting year comes from the "AN<year>" part of the file name.
 
 type financialStatement struct {
-	CAEN      string // 4-digit activity code, "" when missing
-	Turnover  int64
-	NetProfit int64
-	NetLoss   int64
-	Employees int32
+	CAEN          string // 4-digit activity code, "" when missing
+	Turnover      int64
+	NetProfit     int64
+	NetLoss       int64
+	Employees     int32
+	FixedAssets   int64
+	CurrentAssets int64
+	Debts         int64
+	Equity        int64
+	Revenue       int64
+	Expenses      int64
 }
 
-var anafColumns = []string{"CUI", "CAEN", "I13", "I18", "I19", "I20"}
+var anafColumns = []string{"CUI", "CAEN", "I1", "I2", "I7", "I10", "I13", "I14", "I15", "I18", "I19", "I20"}
 
 var anafYearPattern = regexp.MustCompile(`AN(\d{4})`)
 
-// readFinancialStatements loads every statement of the most recent year found in directory.
-func readFinancialStatements(directory string) (map[int32]financialStatement, int16, error) {
-	statementFiles, year, err := latestStatementFiles(directory)
-	if err != nil {
-		return nil, 0, err
-	}
+// maxEmployees is more than any company has: a statement that reports more was typed in
+// wrong (9999999, 777777777777777), and counts as reporting none.
+const maxEmployees = 1_000_000
 
-	statements := make(map[int32]financialStatement, 1_000_000)
-	for _, statementFile := range statementFiles {
-		if err := readStatementFile(statementFile, statements); err != nil {
-			return nil, 0, err
-		}
+// readFinancialStatements loads every statement of each year in directory from firstYear
+// to the most recent; firstYear 0 loads only the most recent.
+func readFinancialStatements(directory string, firstYear int16) (map[int16]map[int32]financialStatement, error) {
+	filesByYear, err := statementFilesByYear(directory)
+	if err != nil {
+		return nil, err
 	}
-	return statements, year, nil
+	latestYear := slices.Max(slices.Collect(maps.Keys(filesByYear)))
+	if firstYear == 0 {
+		firstYear = latestYear
+	}
+	statementsByYear := map[int16]map[int32]financialStatement{}
+	for year := firstYear; year <= latestYear; year++ {
+		if len(filesByYear[year]) == 0 {
+			return nil, fmt.Errorf("%s: no financial statements for %d", directory, year)
+		}
+		statements := make(map[int32]financialStatement, 1_000_000)
+		for _, statementFile := range filesByYear[year] {
+			if err := readStatementFile(statementFile, statements); err != nil {
+				return nil, err
+			}
+		}
+		statementsByYear[year] = statements
+	}
+	return statementsByYear, nil
 }
 
-// latestStatementFiles returns the statement files of the most recent year in directory.
-func latestStatementFiles(directory string) ([]string, int16, error) {
+// statementFilesByYear returns the statement files in directory by year, each year's sorted.
+func statementFilesByYear(directory string) (map[int16][]string, error) {
 	directoryEntries, err := os.ReadDir(directory)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	filesByYear := map[int16][]string{}
 	for _, directoryEntry := range directoryEntries {
@@ -69,12 +92,12 @@ func latestStatementFiles(directory string) ([]string, int16, error) {
 		filesByYear[int16(year)] = append(filesByYear[int16(year)], filepath.Join(directory, directoryEntry.Name()))
 	}
 	if len(filesByYear) == 0 {
-		return nil, 0, fmt.Errorf("%s: no financial statement files named like *AN<year>.txt", directory)
+		return nil, fmt.Errorf("%s: no financial statement files named like *AN<year>.txt", directory)
 	}
-	latestYear := slices.Max(slices.Collect(maps.Keys(filesByYear)))
-	latestFiles := filesByYear[latestYear]
-	slices.Sort(latestFiles)
-	return latestFiles, latestYear, nil
+	for _, yearFiles := range filesByYear {
+		slices.Sort(yearFiles)
+	}
+	return filesByYear, nil
 }
 
 func readStatementFile(statementPath string, statements map[int32]financialStatement) error {
@@ -132,11 +155,19 @@ func parseStatement(rowFields []string, header headerColumns) (int32, financialS
 		return 0, financialStatement{}, fmt.Errorf("invalid CUI %q", rowFields[header.positionOf["CUI"]])
 	}
 	statement := financialStatement{
-		CAEN:      FormatCAEN(header.columnValue(rowFields, "CAEN")),
-		Turnover:  indicatorNumber("I13"),
-		NetProfit: indicatorNumber("I18"),
-		NetLoss:   indicatorNumber("I19"),
-		Employees: int32(indicatorNumber("I20")),
+		CAEN:          FormatCAEN(header.columnValue(rowFields, "CAEN")),
+		Turnover:      indicatorNumber("I13"),
+		NetProfit:     indicatorNumber("I18"),
+		NetLoss:       indicatorNumber("I19"),
+		FixedAssets:   indicatorNumber("I1"),
+		CurrentAssets: indicatorNumber("I2"),
+		Debts:         indicatorNumber("I7"),
+		Equity:        indicatorNumber("I10"),
+		Revenue:       indicatorNumber("I14"),
+		Expenses:      indicatorNumber("I15"),
+	}
+	if employees := indicatorNumber("I20"); employees <= maxEmployees {
+		statement.Employees = int32(employees)
 	}
 	if err != nil {
 		return 0, financialStatement{}, err

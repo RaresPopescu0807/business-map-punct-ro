@@ -1,15 +1,18 @@
-// Package pipeline rebuilds the companies table and the map snapshot from the public
-// sources, in these steps (see README.md):
+// Package pipeline rebuilds the companies table and the map snapshots from the public
+// sources, for each year the map shows, in these steps (see README.md):
 //
-//	import    1. read companies         the register and the financial statements (sources/)
+//	import    1. read companies         the register, its yearly dumps and the financial
+//	                                    statements (sources/)
 //	          2. read taxpayer status   ANAF's answers, from the consumer project
 //	                                    (sources/tax_payers/); only with -anaf
 //	          3. load map               OSM's boundaries, streets and houses (sources/osm/),
 //	                                    indexed by UAT (places/)
-//	          4. place companies        each company's address on the map (geocode/)
+//	          4. place companies        each company's address on the map, and its address
+//	                                    in each past year (geocode/)
 //	          5. store companies        recreate the companies table with them (../repository)
-//	snapshot  6. refresh filters        the web app's copy of the filter columns (../repository)
-//	          7. publish snapshot       the map's locations, written and uploaded (snapshot/)
+//	          6. store filters          the web app's copy of the filter columns, a row per
+//	                                    company and year (../repository)
+//	snapshot  7. publish snapshots      each year's locations, written and uploaded (snapshot/)
 //	anaf      1. read companies, 2. queue those without an answer for the consumer
 //	          project, which asks ANAF about them (nearly four hours the first time)
 package pipeline
@@ -31,7 +34,9 @@ import (
 
 type Options struct {
 	ONRCPath          string // ONRC register, od_firme.csv
+	ONRCDumpsDir      string // the register's yearly dumps, <year>/*cu_sediu*.csv, for the past years
 	FinancialsDir     string // ANAF financial statements, *AN<year>.txt
+	FirstYear         int16  // the first year the map shows; 0 for only the latest
 	OSMPath           string // OpenStreetMap extract of Romania, .osm.pbf
 	Taxpayers         tax_payers.Options
 	WithANAF          bool     // -anaf: read ANAF's taxpayer status from the consumer project
@@ -53,9 +58,10 @@ type Step struct {
 // stops before the table.
 func Import(repo *repository.Repository, options Options) []Step {
 	var companies []repository.Company
+	var pastYears []repository.CompanyYear
 	var anafAddresses []tax_payers.Addresses
 	var placesIndex *places.Index
-	importSteps := []Step{readCompanies(&companies, options)}
+	importSteps := []Step{readCompanies(&companies, &pastYears, options)}
 	if !options.WithANAF {
 		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the consumer project, which `pipeline anaf` fills")
 	} else {
@@ -70,41 +76,55 @@ func Import(repo *repository.Repository, options Options) []Step {
 			return err
 		}},
 		Step{"place companies", func(context.Context) error {
-			return geocode.Locate(placesIndex, companies, anafAddresses, options.GeocodeReportPath)
+			if err := geocode.Locate(placesIndex, companies, anafAddresses, options.GeocodeReportPath); err != nil {
+				return err
+			}
+			geocode.LocateYears(placesIndex, companies, pastYears)
+			return nil
 		}},
 	)
 	if options.DryRun {
 		return importSteps
 	}
-	return append(importSteps, Step{"store companies", func(ctx context.Context) error {
-		return repo.RecreateCompanies(ctx, companies)
-	}})
+	return append(importSteps,
+		Step{"store companies", func(ctx context.Context) error {
+			return repo.RecreateCompanies(ctx, companies)
+		}},
+		Step{"store filters", func(ctx context.Context) error {
+			return repo.RecreateCompanyFilters(ctx, companies, pastYears)
+		}},
+	)
 }
 
 // Taxpayers returns the steps of `pipeline anaf`, which need only the consumer project.
 func Taxpayers(options Options) []Step {
 	var companies []repository.Company
 	return []Step{
-		readCompanies(&companies, options),
+		readCompanies(&companies, nil, options),
 		{"queue for ANAF", func(ctx context.Context) error {
 			return tax_payers.Request(ctx, options.ConsumerDB, companies, options.Taxpayers)
 		}},
 	}
 }
 
-func readCompanies(companies *[]repository.Company, options Options) Step {
+// readCompanies reads the companies of every year the map shows, and their past years
+// unless pastYears is nil.
+func readCompanies(companies *[]repository.Company, pastYears *[]repository.CompanyYear, options Options) Step {
 	return Step{"read companies", func(context.Context) (err error) {
-		*companies, err = sources.ReadCompanies(options.ONRCPath, options.FinancialsDir)
+		if pastYears == nil {
+			*companies, _, err = sources.ReadCompanies(options.ONRCPath, options.FinancialsDir, "", options.FirstYear)
+			return err
+		}
+		*companies, *pastYears, err = sources.ReadCompanies(options.ONRCPath, options.FinancialsDir, options.ONRCDumpsDir, options.FirstYear)
 		return err
 	}}
 }
 
-// Snapshot returns the steps that show the companies table on the web app's map and
-// filters. Both are read from the same filter copy, so they agree.
+// Snapshot returns the step that shows the filter copy on the web app's map: the filters
+// read the same copy, so the two agree.
 func Snapshot(repo *repository.Repository, options Options) []Step {
 	return []Step{
-		{"refresh filters", repo.RefreshCompanyFilters},
-		{"publish snapshot", func(ctx context.Context) error {
+		{"publish snapshots", func(ctx context.Context) error {
 			return snapshot.Publish(ctx, repo, options.SnapshotPath, options.SnapshotStorage)
 		}},
 	}

@@ -54,8 +54,7 @@ func Locate(index *places.Index, companies []repository.Company, anafAddresses [
 func resolveCompanies(resolver *resolver, companies []repository.Company, anafAddresses []tax_payers.Addresses) (outcomes, alternativeMoves) {
 	addresses := make([]address.Address, len(companies))
 	for i, company := range companies {
-		addresses[i] = address.Parse(company.County, company.Locality, company.Street, company.StreetNumber, company.Block, int(company.Sector))
-		addresses[i].Postcode = address.ParsePostcode(company.PostalCode)
+		addresses[i] = parseAddress(company.County, company.Locality, company.Street, company.StreetNumber, company.Block, company.PostalCode, company.Sector)
 	}
 	scatterSeeds := make([]uint64, len(companies))
 	for i, company := range companies {

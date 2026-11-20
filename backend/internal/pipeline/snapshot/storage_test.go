@@ -23,10 +23,10 @@ func TestUpload(t *testing.T) {
 	defer server.Close()
 
 	storage := SupabaseStorage{ProjectURL: server.URL + "/", SecretKey: "service-key"}
-	if err := storage.Upload(context.Background(), gzippedSnapshot); err != nil {
+	if err := storage.Upload(context.Background(), "snapshot-2024.json.gz", gzippedSnapshot); err != nil {
 		t.Fatal(err)
 	}
-	if gotRequest.Method != http.MethodPost || gotRequest.URL.Path != "/storage/v1/object/snapshots/snapshot.json.gz" {
+	if gotRequest.Method != http.MethodPost || gotRequest.URL.Path != "/storage/v1/object/snapshots/snapshot-2024.json.gz" {
 		t.Errorf("request %s %s", gotRequest.Method, gotRequest.URL.Path)
 	}
 	for header, want := range map[string]string{
@@ -40,12 +40,12 @@ func TestUpload(t *testing.T) {
 	if !bytes.Equal(gotBody, gzippedSnapshot) {
 		t.Errorf("body %v", gotBody)
 	}
-	if gotPublicURL := storage.PublicURL(); gotPublicURL != server.URL+"/storage/v1/object/public/snapshots/snapshot.json.gz" {
+	if gotPublicURL := storage.PublicURL("snapshot-2024.json.gz"); gotPublicURL != server.URL+"/storage/v1/object/public/snapshots/snapshot-2024.json.gz" {
 		t.Errorf("public URL %s", gotPublicURL)
 	}
 
 	storage.SecretKey = "wrong"
-	if err := storage.Upload(context.Background(), gzippedSnapshot); err == nil || !strings.Contains(err.Error(), "401") {
+	if err := storage.Upload(context.Background(), "snapshot-2024.json.gz", gzippedSnapshot); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Errorf("rejected upload: %v", err)
 	}
 }
@@ -60,10 +60,10 @@ func TestS3Upload(t *testing.T) {
 	defer server.Close()
 
 	storage := S3Storage{Endpoint: server.URL, Region: "eu-central-1", AccessKeyID: "key-id", SecretAccessKey: "secret"}
-	if err := storage.Upload(context.Background(), gzippedSnapshot); err != nil {
+	if err := storage.Upload(context.Background(), "snapshot-2024.json.gz", gzippedSnapshot); err != nil {
 		t.Fatal(err)
 	}
-	if gotRequest.Method != http.MethodPut || gotRequest.URL.Path != "/snapshots/snapshot.json.gz" {
+	if gotRequest.Method != http.MethodPut || gotRequest.URL.Path != "/snapshots/snapshot-2024.json.gz" {
 		t.Errorf("request %s %s", gotRequest.Method, gotRequest.URL.Path)
 	}
 	if authorization := gotRequest.Header.Get("Authorization"); !strings.HasPrefix(authorization, "AWS4-HMAC-SHA256 Credential=key-id/") {
@@ -77,7 +77,7 @@ func TestS3Upload(t *testing.T) {
 	if !bytes.Equal(gotBody, gzippedSnapshot) {
 		t.Errorf("body %v", gotBody)
 	}
-	if gotPublicURL := storage.PublicURL(); gotPublicURL != server.URL+"/snapshots/snapshot.json.gz" {
+	if gotPublicURL := storage.PublicURL("snapshot-2024.json.gz"); gotPublicURL != server.URL+"/snapshots/snapshot-2024.json.gz" {
 		t.Errorf("public URL %s", gotPublicURL)
 	}
 }

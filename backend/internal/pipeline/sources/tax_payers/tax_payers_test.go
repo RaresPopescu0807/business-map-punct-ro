@@ -32,7 +32,7 @@ func TestRowRecord(t *testing.T) {
 	setField(taxpayer, "date_generale.data", "")
 	taxpayerJSON, _ := json.Marshal(taxpayer)
 	found, err := rowRecord(taxpayerJSON, askedAt)
-	if err != nil || found.flags != repository.ANAFFound|repository.ANAFVAT || found.checkedOn != "2026-11-13" {
+	if err != nil || found.flags != repository.ANAFFound|repository.ANAFVAT|repository.ANAFForeignCapital || found.checkedOn != "2026-11-13" {
 		t.Errorf("found without a date: %+v, %v", found, err)
 	}
 }

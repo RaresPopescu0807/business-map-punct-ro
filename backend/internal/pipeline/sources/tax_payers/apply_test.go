@@ -23,7 +23,7 @@ func recordOf(t *testing.T, changes map[string]any) record {
 func TestApply(t *testing.T) {
 	registerCompany := repository.Company{CUI: 14399840, CAEN: "4743", PostalCode: "3400", Block: "E47"}
 	const domicileLine = "MUNICIPIUL BUCUREŞTI, SECTOR 2, STR. GARA HERĂSTRĂU, NR.6, CLADIREA GLOBALWORTH SQUARE, ET.1,2,3,5,8"
-	vatPayer := repository.ANAFFound | repository.ANAFVAT
+	vatPayer := repository.ANAFFound | repository.ANAFVAT | repository.ANAFForeignCapital // the fixture's ownership
 	tests := []struct {
 		name          string
 		record        *record // nil: none

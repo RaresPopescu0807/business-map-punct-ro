@@ -13,6 +13,8 @@ export interface LocationSet {
   companies: number;
   turnover: number;
   employees: number;
+  netResult: number;
+  debts: number;
 }
 
 /**
@@ -26,6 +28,18 @@ export interface LocationsWire {
   lon: number[];
   lat: number[];
   n: number[];
+  net_result?: number; // RON; missing from snapshots made before these totals
+  debts?: number;
+  year?: number; // the snapshot's year, and all the years the map shows; not in filter results
+  years?: number[];
+}
+
+/**
+ * The snapshot of a past year, next to the latest one: snapshot.json.gz ->
+ * snapshot-2024.json.gz, as the pipeline names it (backend/internal/pipeline/snapshot).
+ */
+export function yearSnapshotUrl(latestUrl: string, year: number): string {
+  return latestUrl.replace(/\/([^/.]+)(\.[^/]*)$/, `/$1-${year}$2`);
 }
 
 export function decodeLocations(wire: LocationsWire): LocationSet {
@@ -37,7 +51,14 @@ export function decodeLocations(wire: LocationsWire): LocationSet {
     lat += wire.lat[i];
     locations[i] = { lon: lon / 1e6, lat: lat / 1e6, n: wire.n[i], key: lon * 1e8 + lat };
   }
-  return { locations, companies: wire.companies, turnover: wire.turnover, employees: wire.employees };
+  return {
+    locations,
+    companies: wire.companies,
+    turnover: wire.turnover,
+    employees: wire.employees,
+    netResult: wire.net_result ?? 0,
+    debts: wire.debts ?? 0,
+  };
 }
 
 // The employee range filter: each FilterState.employeeRange and the [min, max] number of
@@ -78,6 +99,9 @@ export function filterArgs(filters: FilterState): Record<string, unknown> | null
   if (filters.profitOnly) args.p_profit_only = true;
   if (filters.lossOnly) args.p_loss_only = true;
   if (filters.vatOnly) args.p_vat_only = true;
+  if (filters.nonVatOnly) args.p_non_vat_only = true;
   if (filters.activeOnly) args.p_active_only = true;
+  if (filters.foreignCapital) args.p_foreign_capital = true;
+  if (filters.negativeEquity) args.p_negative_equity = true;
   return Object.keys(args).length > 0 ? args : null;
 }

@@ -1,5 +1,5 @@
 import type { LocationsWire } from './locations';
-import type { CaenItem, CompanyDetails, SearchResult } from './types';
+import type { CaenItem, CompanyDetails, CompanyYear, SearchResult } from './types';
 import { createNeonBackend } from './neon';
 import { createSupabaseBackend } from './supabase';
 
@@ -9,13 +9,16 @@ export type FilterArgs = Record<string, unknown>;
 // Everything the web app reads from the backend. The database functions it calls are in
 // supabase/migrations.
 export interface Backend {
-  // Where the map snapshot is downloaded from.
+  // Where the latest year's map snapshot is downloaded from (yearSnapshotUrl gives a past year's).
   snapshotUrl: string;
+  // The filter includes p_an, the year; without it, the latest.
   filterCompanies(filter: FilterArgs): Promise<LocationsWire>;
   // The companies at a location that match the filter, largest turnover first.
-  companiesAt(location: { lat: number; lon: number }, limit: number, filter: FilterArgs | null): Promise<CompanyDetails[]>;
-  // The companies at the location of the company cui.
-  companiesAtCompany(cui: number): Promise<CompanyDetails[]>;
+  companiesAt(location: { lat: number; lon: number }, limit: number, filter: FilterArgs): Promise<CompanyDetails[]>;
+  // The companies at the location of the company cui in year (null: the latest).
+  companiesAtCompany(cui: number, year: number | null): Promise<CompanyDetails[]>;
+  // The company's numbers in every year it filed, oldest first.
+  companyHistory(cui: number): Promise<CompanyYear[]>;
   searchCompanies(query: string, limit: number): Promise<SearchResult[]>;
   // The sections and divisions of a CAEN revision.
   caenCodes(revision: 2 | 3): Promise<CaenItem[]>;

@@ -26,7 +26,8 @@ interface FilterFinancialsProps {
 }
 
 export const FilterFinancials: React.FC<FilterFinancialsProps> = ({ filters, onChange }) => {
-  const { legalForms, minTurnover, employeeRange, profitOnly, lossOnly, vatOnly, activeOnly } = filters;
+  const { legalForms, minTurnover, employeeRange, profitOnly, lossOnly, vatOnly, nonVatOnly, activeOnly, foreignCapital, negativeEquity } =
+    filters;
 
   const toggleForm = (form: string) =>
     onChange({ legalForms: legalForms.includes(form) ? legalForms.filter((f) => f !== form) : [...legalForms, form] });
@@ -107,12 +108,30 @@ export const FilterFinancials: React.FC<FilterFinancialsProps> = ({ filters, onC
       {/* Stacked on a phone, where the labels do not fit side by side. */}
       <div>
         <label className="block text-xs font-medium text-slate-600 mb-1.5">Stare Fiscală (ANAF)</label>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <ToggleButton on={vatOnly} onClass="bg-brand-600 border-brand-600" onClick={() => onChange({ vatOnly: !vatOnly })}>
-            Doar plătitori de TVA
+        {/* VAT payers or not: at most one of them is on, as for profit and loss. */}
+        <div className="flex gap-2">
+          <ToggleButton on={vatOnly} onClass="bg-brand-600 border-brand-600" onClick={() => onChange({ vatOnly: !vatOnly, nonVatOnly: false })}>
+            Plătitori de TVA
           </ToggleButton>
+          <ToggleButton on={nonVatOnly} onClass="bg-brand-600 border-brand-600" onClick={() => onChange({ nonVatOnly: !nonVatOnly, vatOnly: false })}>
+            Neplătitori de TVA
+          </ToggleButton>
+        </div>
+        <div className="flex gap-2 mt-2">
           <ToggleButton on={activeOnly} onClass="bg-slate-900 border-slate-900" onClick={() => onChange({ activeOnly: !activeOnly })}>
             Doar firme active
+          </ToggleButton>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-slate-600 mb-1.5">Capital & Bilanț</label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <ToggleButton on={foreignCapital} onClass="bg-indigo-600 border-indigo-600" onClick={() => onChange({ foreignCapital: !foreignCapital })}>
+            Capital străin
+          </ToggleButton>
+          <ToggleButton on={negativeEquity} onClass="bg-rose-600 border-rose-600" onClick={() => onChange({ negativeEquity: !negativeEquity })}>
+            Capitaluri proprii negative
           </ToggleButton>
         </div>
       </div>

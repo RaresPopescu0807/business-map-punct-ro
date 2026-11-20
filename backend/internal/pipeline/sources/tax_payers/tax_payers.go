@@ -48,13 +48,26 @@ func Read(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Compa
 	return apply(companies, records), nil
 }
 
+// answersQuery reads every answer about each company, as the anaf.taxpayers view does, but
+// without the view's sort to keep the newest: sorting about a million answers needs more
+// temporary disk than the consumer project has. readRecords keeps the newest itself.
+const answersQuery = `
+	select answer.cui, answers.asked_at, answer.taxpayer
+	from anaf.answers answers,
+	  lateral (
+	    select (found->'date_generale'->>'cui')::bigint, found from jsonb_array_elements(answers.body->'found') found
+	    union all
+	    select (not_found #>> '{}')::bigint, null from jsonb_array_elements(answers.body->'notFound') not_found
+	  ) answer(cui, taxpayer)`
+
 func readRecords(ctx context.Context, consumerDB *sqlx.DB) (map[int32]record, error) {
-	rows, err := consumerDB.QueryContext(ctx, "select cui, asked_at, taxpayer from anaf.taxpayers")
+	rows, err := consumerDB.QueryContext(ctx, answersQuery)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	records := map[int32]record{}
+	newestAskedAt := map[int32]time.Time{}
 	for rows.Next() {
 		var cui int32
 		var askedAt time.Time
@@ -62,6 +75,10 @@ func readRecords(ctx context.Context, consumerDB *sqlx.DB) (map[int32]record, er
 		if err := rows.Scan(&cui, &askedAt, &taxpayer); err != nil {
 			return nil, err
 		}
+		if previous, seen := newestAskedAt[cui]; seen && !askedAt.After(previous) {
+			continue
+		}
+		newestAskedAt[cui] = askedAt
 		if records[cui], err = rowRecord(taxpayer, askedAt); err != nil {
 			return nil, fmt.Errorf("CUI %d: %w", cui, err)
 		}

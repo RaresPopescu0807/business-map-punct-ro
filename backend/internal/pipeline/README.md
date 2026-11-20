@@ -1,17 +1,19 @@
 # Ingestion pipeline
 
-The pipeline fills `public.companies` and the map snapshot from four public sources:
+The pipeline fills `public.companies`, the web app's filters and a map snapshot for each
+year from `FIRST_YEAR` (default 2021) to the latest, from four public sources:
 
 | Source | File (default path, env override) | Used for |
 | --- | --- | --- |
-| ONRC trade register | `data/raw_data/09_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
-| ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees |
+| ONRC trade register | `data/raw_data/11_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
+| ONRC yearly dumps, one per past year | `data/raw_data/onrc/<year>/*cu_sediu*.csv` (`ONRC_DUMPS_DIR`) | address and state at the end of the year |
+| ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees, each year |
 | ANAF taxpayer service (optional) | its answers, in the consumer Supabase project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 
 ```
-pipeline import    [-dry-run] [-report path] [-anaf]   # steps 1-5
-pipeline snapshot                                      # steps 6-7
+pipeline import    [-dry-run] [-report path] [-anaf]   # steps 1-6
+pipeline snapshot                                      # step 7
 pipeline all       [-dry-run] [-report path] [-anaf]   # steps 1-7
 pipeline anaf      [-anaf-limit n] [-anaf-max-age d]   # step 1, then queues the companies for ANAF
 ```
@@ -22,7 +24,7 @@ runs steps 1-4, placing every company and writing the report without a database
 
 Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the consumer Supabase
 project; the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is the
-producer: it queues the companies without an answer, and returns at once. The consumer
+producer: it queues the companies of every year without an answer, and returns at once. The consumer
 project asks ANAF about them in the background, nearly four hours for every company (see
 "ANAF consumer project" below). `-anaf-max-age 720h` also queues the companies answered
 more than 30 days ago; `-anaf-limit n` looks only at the first n companies by CUI.
@@ -35,13 +37,13 @@ yet is stored without status too, and the step says how to queue it.
 
 | # | Step | Package | Does |
 | --- | --- | --- | --- |
-| 1 | read companies | `sources/` | joins the register with the most recent year of financial statements |
+| 1 | read companies | `sources/` | joins the register with each year's financial statements, and the yearly dumps |
 | 2 | read taxpayer status | `sources/tax_payers/` | sets ANAF's status, current CAEN code, postal code and fiscal domicile on each company (optional) |
 | 3 | load map | `places/` | reads the OSM extract (`sources/osm/`) and indexes it by UAT and settlement |
-| 4 | place companies | `geocode/` | places every company from its register address, then the badly placed ones from ANAF's |
+| 4 | place companies | `geocode/` | places every company from its register address, then the badly placed ones from ANAF's, then each past year |
 | 5 | store companies | `../repository` | recreates `public.companies` with them |
-| 6 | refresh filters | `../repository` | rebuilds the web app's copy of the filter columns |
-| 7 | publish snapshot | `snapshot/` | writes the map's locations and uploads them |
+| 6 | store filters | `../repository` | recreates the web app's copy of the filter columns, a row per company and year |
+| 7 | publish snapshots | `snapshot/` | writes each year's locations and uploads them |
 
 `pipeline.go` lists the steps of each command (`pipeline.Import`, `pipeline.Snapshot`,
 `pipeline.Taxpayers`) and runs them in order; `cmd/pipeline` only picks the command. Each
@@ -60,17 +62,32 @@ through the functions in `supabase/migrations`.
 
 ### 1. Read companies
 
-`sources/` reads the register (`onrc.go`) and the financial statements (`anaf.go`) and
-keeps the companies that have both (`sources.go`). A company that moved to another
-county has one register row per registration; the newest one is its current seat. Run
-`import -dry-run` first after downloading new sources: its output shows how many
-companies were read and placed, before anything is written.
+`sources/` reads the register (`onrc.go`) and the financial statements of each year
+(`anaf.go`) and keeps the companies that have both (`sources.go`): every company in
+today's register that filed for any year the map shows, with its latest statement. A
+company that moved to another county has one register row per registration; the newest
+one is its current seat. A statement with more than a million employees counts as none
+(9999999 and 777777777777777 were typed in). Besides turnover, net result and employees,
+the companies table keeps the balance sheet of the latest statement (fixed and current
+assets, debts, equity, total revenue and expenses), and every year keeps its debts and
+whether its equity was negative.
+
+For each past year, it reads the register's dump taken just after the year ended
+(`data/raw_data/onrc/<year>/`, from data.gov.ro): the company's address and state
+(`STARE_FIRMA`) then. A company the dump lacks keeps today's address. Every year keeps
+the company's current CAEN code and legal form. Run `import -dry-run` first after
+downloading new sources: its output shows how many companies were read and placed,
+before anything is written.
 
 ### 2. Read taxpayer status
 
 `sources/tax_payers/` reads the newest answer about each company from the consumer
-project's `anaf.taxpayers` view (`tax_payers.go`), and only what the pipeline uses of it
-(`records.go`).
+project's `anaf.answers` (`tax_payers.go`), and only what the pipeline uses of it
+(`records.go`). It reads every answer and keeps the newest itself: the `anaf.taxpayers`
+view picks it with a sort of all the answers, which needs more temporary disk than the
+consumer project has. Besides the status, it keeps the ownership (foreign or state capital,
+wholly or partly), which every year takes, and the VAT registration periods, from which
+step 6 sets a past year's VAT on 31 December.
 
 #### ANAF consumer project
 
@@ -253,6 +270,11 @@ UAT (all but a few should: they are one address in two notations) and how many c
 each address moved to a better precision. Without ANAF's addresses every company is placed
 exactly as by the register's address alone.
 
+A past year's address that `address.SamePlace` takes for the same place as today's keeps
+the company's point (`years.go`): older dumps write addresses differently, and placing
+them again would move most companies by up to a few hundred metres from year to year
+without a move. Only the others, 3-15% a year, are placed from the year's address.
+
 The geocode report (`data/geocode_report.csv`, `GEOCODE_REPORT_PATH`; `report.go`)
 lists for every company the rule that placed it and the reason, and the address that did
 (`source`: `register`, `anaf_seat` or `fiscal_domicile`; the rule of an ANAF address is
@@ -262,26 +284,30 @@ prefixed with it, `anaf_seat.house`).
 
 `../repository/companies.go` empties the companies table and bulk-loads it, with the
 secondary indexes dropped during the load and rebuilt after. While it loads (a few
-minutes), the web app's search and company details find nothing; the map and its filters
-keep the previous year's data until steps 6 and 7 refresh them. ANAF's status is written
-by this load, never by an `UPDATE`, which would write a second copy of the table that the
-free tier has no room for.
+minutes), the web app's search and company details find nothing. ANAF's status is written
+by this load, never by an `UPDATE`, which would write a second copy of the table.
 
-### 6. Refresh filters
+### 6. Store filters
 
-`../repository/company_filters.go` refreshes `private.company_filters`, the compact copy
-of the filter columns the web app's filters scan, from `public.companies`. Run it after
-the import, as `all` does: until then the filters and the map show the previous data.
+`../repository/company_filters.go` empties `private.company_filters`, the compact copy of
+the filter columns the web app's filters scan, and loads it with a row per company and
+year: the latest year from the companies, with ANAF's status, and the past years with
+their own numbers, place and register state. Each year goes through a temporary table,
+where the database looks up the place and CAEN sections, and is stored by location, so
+that a year, or a point in it, is read without the other years. Until the step ends the
+filters find nothing; the map keeps the old snapshots until step 7.
 
-### 7. Publish snapshot
+### 7. Publish snapshots
 
-`snapshot/` reads every location with companies from the filter copy, so the map agrees
-with the filters, and writes them, their count and the sidebar totals (about 1.3 MB) to
-`SNAPSHOT_PATH` (default `data/snapshot.json.gz`). It uploads the file to the public
+`snapshot/` reads every location with companies of each year from the filter copy, so
+the map agrees with the filters, and writes them, their count and the sidebar totals
+(about 2 MB a year) next to `SNAPSHOT_PATH` (default `data/snapshot.json.gz`): the latest
+year at that path, each past year with the year in its name (`snapshot-2024.json.gz`).
+Each lists the years, for the web app's year selector. It uploads them to the public
 `snapshots` bucket in Supabase Storage, with `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or
-the legacy `SUPABASE_SERVICE_ROLE_KEY`); without the key it only writes the file. The web
-app downloads it from the bucket's public URL, or from `VITE_SNAPSHOT_URL` when that is
-set.
+the legacy `SUPABASE_SERVICE_ROLE_KEY`), or with `BACKEND=neon` to Neon's; without them
+it only writes the files. The web app downloads the latest from the bucket's public URL,
+or from `VITE_SNAPSHOT_URL` when that is set, and a past year's next to it.
 
 ## Activity codes
 

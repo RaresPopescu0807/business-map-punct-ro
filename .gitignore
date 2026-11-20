@@ -8,7 +8,7 @@
 data/raw_data/
 data/nomenclature/
 data/geocode_report.csv
-data/snapshot.json.gz*
+data/snapshot*.json.gz*
 data/anaf/
 *.csv.gz
 *.tar.gz

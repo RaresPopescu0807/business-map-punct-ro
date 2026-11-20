@@ -6,12 +6,13 @@ import { SearchBar } from './components/search/SearchBar';
 import { CompanyModal } from './components/modal/CompanyModal';
 import type { CountyInfo, SectorInfo } from './lib/counties';
 import type { CompanyDetails, FilterState, MapTheme, MapViewState, SearchResult } from './lib/types';
-import { decodeLocations, filterArgs, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
+import { decodeLocations, filterArgs, yearSnapshotUrl, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
 import { backend } from './lib/backend';
 import { Loader2 } from 'lucide-react';
 
-// The map snapshot: every location with companies and the totals, gzipped JSON in the format
-// of decodeLocations, uploaded to the backend's storage by the pipeline's snapshot stage.
+// The map snapshot of the latest year: every location with companies and the totals, gzipped
+// JSON in the format of decodeLocations, uploaded to the backend's storage by the pipeline's
+// snapshot stage. It lists the years the map shows; each past year's is next to it.
 const SNAPSHOT_URL = import.meta.env.VITE_SNAPSHOT_URL || backend.snapshotUrl;
 
 // readSnapshot parses the snapshot whether it is served with Content-Encoding: gzip
@@ -23,6 +24,12 @@ async function readSnapshot(res: Response): Promise<LocationsWire> {
   }
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
   return new Response(stream).json();
+}
+
+async function fetchSnapshot(url: string): Promise<LocationsWire> {
+  const res = await fetch(url, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  return readSnapshot(res);
 }
 
 // How long the filter must stay unchanged before the matching locations are fetched.
@@ -66,7 +73,10 @@ const DEFAULT_FILTERS: FilterState = {
   profitOnly: false,
   lossOnly: false,
   vatOnly: false,
+  nonVatOnly: false,
   activeOnly: false,
+  foreignCapital: false,
+  negativeEquity: false,
 };
 
 // The width of the map the open sidebar covers: Sidebar's w-80 sm:w-96. On screens
@@ -117,6 +127,11 @@ export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<LocationSet | null>(null);
   const [filtered, setFiltered] = useState<LocationSet | null>(null);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
+  // The years the map shows, oldest first, and the one it shows; null before the snapshot
+  // says, which the backend takes for the latest.
+  const [years, setYears] = useState<number[]>([]);
+  const [year, setYear] = useState<number | null>(null);
+  const snapshotCache = useRef(new Map<number, LocationSet>());
   // The filter as Supabase function arguments, null when nothing is filtered.
   const activeFilter = useMemo(() => filterArgs(filters), [filters]);
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
@@ -128,15 +143,20 @@ export const App: React.FC = () => {
   const [selectedCompanies, setSelectedCompanies] = useState<CompanyDetails[] | null>(null);
   const [selectedCui, setSelectedCui] = useState<number | null>(null);
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
+  const [loadingYear, setLoadingYear] = useState<boolean>(false);
   const [filtering, setFiltering] = useState<boolean>(false);
 
-  // 1. Initial snapshot loading from the backend's storage
+  // 1. Initial snapshot loading from the backend's storage: the latest year
   useEffect(() => {
     async function loadSnapshot() {
       try {
-        const res = await fetch(SNAPSHOT_URL, { cache: 'no-cache' });
-        if (res.ok) {
-          setSnapshot(decodeLocations(await readSnapshot(res)));
+        const wire = await fetchSnapshot(SNAPSHOT_URL);
+        const latest = decodeLocations(wire);
+        setSnapshot(latest);
+        if (wire.year) {
+          snapshotCache.current.set(wire.year, latest);
+          setYears(wire.years ?? [wire.year]);
+          setYear(wire.year);
         }
       } catch (err) {
         console.error('Failed to load snapshot:', err);
@@ -148,7 +168,34 @@ export const App: React.FC = () => {
     loadSnapshot();
   }, []);
 
-  // 2. Fetch the matching locations whenever the filter changes
+  // 2. Show the snapshot of the selected year, loaded the first time it is selected
+  useEffect(() => {
+    if (year === null) return;
+    const cached = snapshotCache.current.get(year);
+    if (cached) {
+      setSnapshot(cached);
+      setLoadingYear(false);
+      return;
+    }
+
+    let stale = false;
+    setLoadingYear(true);
+    fetchSnapshot(yearSnapshotUrl(SNAPSHOT_URL, year))
+      .then((wire) => {
+        const yearSnapshot = decodeLocations(wire);
+        snapshotCache.current.set(year, yearSnapshot);
+        if (!stale) setSnapshot(yearSnapshot);
+      })
+      .catch((err) => console.error(`Failed to load the snapshot of ${year}:`, err))
+      .finally(() => {
+        if (!stale) setLoadingYear(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [year]);
+
+  // 3. Fetch the matching locations whenever the filter or the year changes
   useEffect(() => {
     if (!activeFilter) {
       setFiltered(null);
@@ -160,7 +207,7 @@ export const App: React.FC = () => {
     const timer = setTimeout(async () => {
       setFiltering(true);
       try {
-        const data = await backend.filterCompanies(activeFilter);
+        const data = await backend.filterCompanies({ ...activeFilter, p_an: year });
         if (!stale) setFiltered(decodeLocations(data));
       } catch (err) {
         console.error('Filter error:', err);
@@ -173,7 +220,7 @@ export const App: React.FC = () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [activeFilter]);
+  }, [activeFilter, year]);
 
   // What the map shows, and the sidebar totals: the filter's result, or everything.
   const shown = (activeFilter && filtered) || snapshot;
@@ -181,21 +228,21 @@ export const App: React.FC = () => {
   const totalTurnoverFiltered = shown?.turnover ?? 0;
   const totalEmployeesFiltered = shown?.employees ?? 0;
 
-  // The companies at a location that match the filter, largest turnover first. full loads
-  // all of them (up to LOCATION_LIMIT), otherwise PREVIEW_LIMIT; results are cached per location and
-  // filter.
+  // The companies at a location in the year that match the filter, largest turnover first.
+  // full loads all of them (up to LOCATION_LIMIT), otherwise PREVIEW_LIMIT; results are cached
+  // per location, year and filter.
   const locationCache = useRef(new Map<string, { companies: CompanyDetails[]; complete: boolean }>());
   const fetchLocation = useCallback(async (location: MapLocation, full: boolean): Promise<CompanyDetails[]> => {
-    const cacheKey = `${location.key}|${JSON.stringify(activeFilter)}`;
+    const cacheKey = `${location.key}|${year}|${JSON.stringify(activeFilter)}`;
     const cached = locationCache.current.get(cacheKey);
     if (cached && (cached.complete || !full)) return cached.companies;
 
     const limit = full ? LOCATION_LIMIT : PREVIEW_LIMIT;
-    const companies = await backend.companiesAt(location, limit, activeFilter);
+    const companies = await backend.companiesAt(location, limit, { ...activeFilter, p_an: year });
     if (locationCache.current.size > LOCATION_CACHE_SIZE) locationCache.current.clear();
     locationCache.current.set(cacheKey, { companies, complete: full || companies.length < limit });
     return companies;
-  }, [activeFilter]);
+  }, [activeFilter, year]);
 
   const loadPreview = useCallback((location: MapLocation) => fetchLocation(location, false), [fetchLocation]);
 
@@ -219,7 +266,7 @@ export const App: React.FC = () => {
         setViewState(viewAt(company.lon, company.lat, COMPANY_ZOOM));
       }
 
-      const companies = await backend.companiesAtCompany(company.cui);
+      const companies = await backend.companiesAtCompany(company.cui, year);
       if (companies.length > 0) {
         setSelectedCompanies(companies);
         setSelectedCui(company.cui);
@@ -227,7 +274,7 @@ export const App: React.FC = () => {
     } catch (err) {
       console.error('Search select error:', err);
     }
-  }, []);
+  }, [year]);
 
   const updateFilters = useCallback((patch: Partial<FilterState>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
@@ -280,9 +327,14 @@ export const App: React.FC = () => {
       <Sidebar
         isOpen={isSidebarOpen}
         filters={filters}
+        years={years}
+        year={year}
+        onYearChange={setYear}
         totalFilteredCount={totalFilteredCount}
         totalTurnoverFiltered={totalTurnoverFiltered}
         totalEmployeesFiltered={totalEmployeesFiltered}
+        totalNetResult={shown?.netResult ?? 0}
+        totalDebts={shown?.debts ?? 0}
         onFiltersChange={updateFilters}
         onCountySelect={handleCountySelect}
         onResetFilters={() => setFilters(DEFAULT_FILTERS)}
@@ -292,6 +344,7 @@ export const App: React.FC = () => {
       <CompanyModal
         companies={selectedCompanies}
         selectedCui={selectedCui}
+        years={years}
         onClose={() => {
           setSelectedCompanies(null);
           setSelectedCui(null);
@@ -310,10 +363,10 @@ export const App: React.FC = () => {
       )}
 
       {/* Filter Status Indicator */}
-      {filtering && (
+      {(filtering || loadingYear) && (
         <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-30 px-4 py-2 bg-slate-900/90 backdrop-blur-md rounded-full text-white text-xs font-medium flex items-center gap-2 shadow-xl border border-slate-700">
           <Loader2 className="w-3.5 h-3.5 text-brand-400 animate-spin" />
-          <span>Filtrare în curs...</span>
+          <span>{loadingYear ? `Se încarcă anul ${year}...` : 'Filtrare în curs...'}</span>
         </div>
       )}
     </div>

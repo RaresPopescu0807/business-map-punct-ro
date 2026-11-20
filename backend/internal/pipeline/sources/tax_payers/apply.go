@@ -29,6 +29,7 @@ func apply(companies []repository.Company, records map[int32]record) []Addresses
 		}
 		stats.count(cuiRecord)
 		company.ANAFFlags = cuiRecord.flags
+		company.VATPeriods = cuiRecord.vatPeriods
 
 		if anafCAEN := sources.FormatCAEN(cuiRecord.caen); anafCAEN != "" {
 			stats.caenTaken++
@@ -82,6 +83,8 @@ var countedFlags = []struct {
 	{"not operating normally", repository.ANAFNotOperating},
 	{"e-Factura", repository.ANAFEFactura},
 	{"VAT on collection", repository.ANAFVATOnCollection},
+	{"foreign capital", repository.ANAFForeignCapital},
+	{"state capital", repository.ANAFStateCapital},
 }
 
 func (stats *applyStats) count(cuiRecord record) {
