@@ -1,8 +1,9 @@
 import React from 'react';
 import { MapPin } from 'lucide-react';
 import { BUCHAREST_SECTORS, ROMANIAN_COUNTIES, type CountyInfo, type SectorInfo } from '../../lib/counties';
-import type { FilterState } from '../../lib/types';
-import { CONTROL_CLASS, Field, FilterHeading, SELECT_CLASS } from './fields';
+import type { FilterState, PlaceResult } from '../../lib/types';
+import { Field, FilterHeading, SELECT_CLASS } from './fields';
+import { FilterPlace } from './FilterPlace';
 
 // Bucharest's sectors are listed right after the whole city.
 const BUCHAREST = ROMANIAN_COUNTIES.find((c) => c.code === 'B')!;
@@ -14,9 +15,10 @@ interface FilterLocationProps {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
   onCountySelect: (county: CountyInfo | null, sector?: SectorInfo | null) => void;
+  onPlaceSelect: (place: PlaceResult) => void;
 }
 
-export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChange, onCountySelect }) => {
+export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChange, onCountySelect, onPlaceSelect }) => {
   const selected = filters.sector !== null ? SECTOR_PREFIX + filters.sector : filters.judet;
 
   const handleSelect = (value: string) => {
@@ -52,14 +54,8 @@ export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChang
         </select>
       </Field>
 
-      <Field label="Oraș / Comună">
-        <input
-          type="text"
-          value={filters.localitate}
-          onChange={(e) => onChange({ localitate: e.target.value })}
-          placeholder="ex: Cluj-Napoca, Otopeni..."
-          className={CONTROL_CLASS}
-        />
+      <Field label="Oraș / Comună / Sat">
+        <FilterPlace filters={filters} onChange={onChange} onPlaceSelect={onPlaceSelect} />
       </Field>
     </div>
   );

@@ -31,7 +31,7 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
-// Locate places the companies on the map: it sets each one's Lat, Lon and Precision, prints
+// Locate places the companies on the map: it sets each one's Lat, Lon, Precision and Place, prints
 // how they were placed, and writes the report to reportPath unless it is "". anafAddresses,
 // nil without ANAF, are tried for the companies the register's address places badly.
 func Locate(index *places.Index, companies []repository.Company, anafAddresses []tax_payers.Addresses, reportPath string) error {
@@ -50,7 +50,7 @@ func Locate(index *places.Index, companies []repository.Company, anafAddresses [
 	return nil
 }
 
-// resolveCompanies places every company, setting its Lat, Lon and Precision.
+// resolveCompanies places every company, setting its Lat, Lon, Precision and Place.
 func resolveCompanies(resolver *resolver, companies []repository.Company, anafAddresses []tax_payers.Addresses) (outcomes, alternativeMoves) {
 	addresses := make([]address.Address, len(companies))
 	for i, company := range companies {
@@ -76,6 +76,7 @@ func resolveCompanies(resolver *resolver, companies []repository.Company, anafAd
 		if placement.Precision != placement_rules.Unresolved {
 			company.Lat, company.Lon = microDegrees(placement.Point.Lat), microDegrees(placement.Point.Lon)
 		}
+		company.Place = placeOf(company.County, placementQueries[i])
 		if sources[i] == FiscalDomicile {
 			company.ANAFFlags |= repository.ANAFPlacedAtFiscalDomicile
 		}

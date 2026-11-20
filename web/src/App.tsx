@@ -5,8 +5,9 @@ import { Sidebar } from './components/sidebar/Sidebar';
 import { SearchBar } from './components/search/SearchBar';
 import { CompanyModal } from './components/modal/CompanyModal';
 import type { CountyInfo, SectorInfo } from './lib/counties';
-import type { CompanyDetails, FilterState, MapTheme, MapViewState, SearchResult } from './lib/types';
-import { decodeLocations, filterArgs, yearSnapshotUrl, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
+import type { CompanyDetails, FilterState, MapTheme, MapViewState, PlaceResult, SearchResult } from './lib/types';
+import { placeFilterOf } from './lib/places';
+import { ALL_EMPLOYEES, decodeLocations, filterArgs, yearSnapshotUrl, type LocationSet, type LocationsWire, type MapLocation } from './lib/locations';
 import { backend } from './lib/backend';
 import { Loader2 } from 'lucide-react';
 
@@ -43,8 +44,13 @@ const LOCATION_LIMIT = 250;
 // The location cache is emptied when it holds more entries than this.
 const LOCATION_CACHE_SIZE = 1000;
 
-// The zoom a found company is shown at.
+// The zoom a found company, and a place picked in the sidebar, are shown at.
 const COMPANY_ZOOM = 16;
+const UAT_ZOOM = 12;
+const SETTLEMENT_ZOOM = 13;
+
+// How long the notice of a place without companies stays.
+const NOTICE_MS = 3000;
 
 const INITIAL_VIEW_STATE: MapViewState = {
   longitude: 24.9668,
@@ -61,15 +67,14 @@ function viewAt(longitude: number, latitude: number, zoom: number): MapViewState
 
 const DEFAULT_FILTERS: FilterState = {
   judet: 'ALL',
-  localitate: '',
+  place: null,
   sector: null,
   caenRevision: 3,
   caenSection: 'ALL',
   caenDivision: '',
-  caenCode: '',
   legalForms: [],
   minTurnover: 0,
-  employeeRange: 'ALL',
+  employees: ALL_EMPLOYEES,
   profitOnly: false,
   lossOnly: false,
   vatOnly: false,
@@ -145,6 +150,13 @@ export const App: React.FC = () => {
   const [loadingInitial, setLoadingInitial] = useState<boolean>(true);
   const [loadingYear, setLoadingYear] = useState<boolean>(false);
   const [filtering, setFiltering] = useState<boolean>(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   // 1. Initial snapshot loading from the backend's storage: the latest year
   useEffect(() => {
@@ -280,11 +292,34 @@ export const App: React.FC = () => {
     setFilters((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  // County (or Bucharest sector) select & fly-to. A county without a sector clears the sector.
+  // County (or Bucharest sector) select & fly-to. A county without a sector clears the sector,
+  // and any county the place.
   const handleCountySelect = useCallback((county: CountyInfo | null, sector: SectorInfo | null = null) => {
-    setFilters((prev) => ({ ...prev, judet: county?.name ?? 'ALL', sector: sector?.sector ?? null }));
+    setFilters((prev) => ({ ...prev, judet: county?.name ?? 'ALL', sector: sector?.sector ?? null, place: null }));
     const place = sector ?? county;
     setViewState(place ? viewAt(place.lon, place.lat, place.zoom) : INITIAL_VIEW_STATE);
+  }, []);
+
+  // A place picked in the sidebar's search: filter by it and fly to it.
+  const handlePlaceSelect = useCallback((place: PlaceResult) => {
+    setFilters((prev) => ({ ...prev, judet: place.judet, sector: null, place: placeFilterOf(place) }));
+    if (place.lon && place.lat) {
+      setViewState(viewAt(place.lon, place.lat, place.settlement ? SETTLEMENT_ZOOM : UAT_ZOOM));
+    }
+  }, []);
+
+  // A name of a place clicked on the map: filter by the place written there, staying put.
+  const handlePlaceLabelClick = useCallback(async (name: string, lon: number, lat: number) => {
+    try {
+      const place = await backend.locatePlace(name, lon, lat);
+      if (place) {
+        setFilters((prev) => ({ ...prev, judet: place.judet, sector: null, place: placeFilterOf(place) }));
+      } else {
+        setNotice(`Nicio firmă în ${name}`);
+      }
+    } catch (err) {
+      console.error('Place lookup error:', err);
+    }
   }, []);
 
   return (
@@ -299,6 +334,7 @@ export const App: React.FC = () => {
         showHeatmap={showHeatmap}
         mapTheme={mapTheme}
         onPointClick={handlePointClick}
+        onPlaceLabelClick={handlePlaceLabelClick}
         loadPreview={loadPreview}
       />
 
@@ -337,6 +373,7 @@ export const App: React.FC = () => {
         totalDebts={shown?.debts ?? 0}
         onFiltersChange={updateFilters}
         onCountySelect={handleCountySelect}
+        onPlaceSelect={handlePlaceSelect}
         onResetFilters={() => setFilters(DEFAULT_FILTERS)}
       />
 
@@ -363,6 +400,11 @@ export const App: React.FC = () => {
       )}
 
       {/* Filter Status Indicator */}
+      {notice && !filtering && !loadingYear && (
+        <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-30 px-4 py-2 bg-slate-900/90 backdrop-blur-md rounded-full text-white text-xs font-medium shadow-xl border border-slate-700">
+          {notice}
+        </div>
+      )}
       {(filtering || loadingYear) && (
         <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-30 px-4 py-2 bg-slate-900/90 backdrop-blur-md rounded-full text-white text-xs font-medium flex items-center gap-2 shadow-xl border border-slate-700">
           <Loader2 className="w-3.5 h-3.5 text-brand-400 animate-spin" />

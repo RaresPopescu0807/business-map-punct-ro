@@ -13,6 +13,33 @@ import (
 // recreates it after the companies, and the snapshot of each year is read from it, so the
 // map and the filters show the same companies.
 
+// Place is where the geocoder found a company: the register's county, and the OSM commune,
+// town or city and the village or sector in it. The place filters and the place search
+// compare these names. The centres are in micro-degrees, 0 when unknown.
+type Place struct {
+	County     string
+	UAT        string // "" when the locality was not found
+	UATKind    int16  // address.UATKind
+	Settlement string // "" when the register names none
+	// The UAT's namesake settlement, where the map writes its name, and the settlement.
+	UATLon, UATLat, Lon, Lat int32
+}
+
+// placeRow is a row of private.company_places: a Place, with the number of companies in
+// it in the latest year, which ranks the place search's results.
+type placeRow struct {
+	ID         int32  `db:"id"`
+	County     string `db:"judet"`
+	UAT        string `db:"uat"`
+	UATKind    int16  `db:"uat_kind"`
+	Settlement string `db:"settlement"`
+	UATLon     int32  `db:"uat_lon"`
+	UATLat     int32  `db:"uat_lat"`
+	Lon        int32  `db:"lon"`
+	Lat        int32  `db:"lat"`
+	Companies  int32  `db:"companies"`
+}
+
 // CompanyYear is a company in one of the years the map shows: a row of the filter copy,
 // with the year's numbers and where the company was at the end of it. The fields tagged
 // db:"-" are the rest of its address, for the geocoder.
@@ -26,12 +53,14 @@ type CompanyYear struct {
 	Flags     int16  `db:"anaf_flags"` // ANAF* bits: ANAF's answer in the latest year, the register's state in a past one; and NegativeEquity
 	CAEN      string `db:"caen_code"`
 	LegalForm string `db:"forma_juridica"`
-	County    string `db:"judet"`
-	Locality  string `db:"localitate"`
+	PlaceID   int32  `db:"place_id"`
 	Sector    int16  `db:"sector"`
 	Lat       int32  `db:"lat"` // micro-degrees, 0 when not placed
 	Lon       int32  `db:"lon"`
 
+	Place        Place  `db:"-"` // set by the geocoder
+	County       string `db:"-"`
+	Locality     string `db:"-"`
 	Street       string `db:"-"`
 	StreetNumber string `db:"-"`
 	Block        string `db:"-"`
@@ -54,9 +83,10 @@ type MapLocation struct {
 // ANAF's VAT periods. The copy is emptied first, so that the old and the new one never take
 // space at once: the web app's filters find nothing until it is loaded.
 //
-// Each year goes through a temporary table, where the database looks up the row's place
-// and CAEN sections, and is stored ordered by location: a year's rows are together, and
-// the index on (an, lon) finds a year, or a point in it, without reading the others.
+// The places are stored first, with the ids the rows refer to. Each year goes through a
+// temporary table, where the database looks up the row's CAEN sections, and is stored
+// ordered by location: a year's rows are together, and the index on (an, lon) finds a
+// year, or a point in it, without reading the others.
 func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []Company, pastYears []CompanyYear) error {
 	latest := latestCompanyYears(companies)
 	companyYears := append(latest, pastYears...)
@@ -72,6 +102,7 @@ func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []
 			row.Flags |= ANAFVAT
 		}
 	}
+	placeRows := numberPlaces(companyYears, len(latest))
 	slices.SortStableFunc(companyYears, func(first, second CompanyYear) int { return cmp.Compare(first.Year, second.Year) })
 
 	connection, err := repo.db.Conn(ctx)
@@ -86,9 +117,12 @@ func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []
 	if err := exec(`TRUNCATE private.company_filters, private.company_places, private.company_filter_years RESTART IDENTITY`); err != nil {
 		return fmt.Errorf("empty the filter copy: %w", err)
 	}
+	if _, err := copyRows(ctx, repo, connection, "private.company_places", placeRows); err != nil {
+		return fmt.Errorf("store places: %w", err)
+	}
 	if err := exec(`CREATE TEMP TABLE company_year_rows (cui INTEGER, an SMALLINT, cifra_afaceri BIGINT,
 		rezultat_net BIGINT, numar_salariati INTEGER, datorii BIGINT, anaf_flags SMALLINT, caen_code TEXT, forma_juridica TEXT,
-		judet TEXT, localitate TEXT, sector SMALLINT, lat INTEGER, lon INTEGER)`); err != nil {
+		place_id INTEGER, sector SMALLINT, lat INTEGER, lon INTEGER)`); err != nil {
 		return err
 	}
 	defer connection.ExecContext(context.WithoutCancel(ctx), `DROP TABLE company_year_rows`)
@@ -105,12 +139,7 @@ func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []
 		if _, err := copyRows(ctx, repo, connection, "company_year_rows", yearRows); err != nil {
 			return fmt.Errorf("load %d: %w", year, err)
 		}
-		err := exec(`INSERT INTO private.company_places (judet, localitate)
-			SELECT DISTINCT judet, localitate FROM company_year_rows
-			ON CONFLICT (judet, localitate) DO NOTHING`)
-		if err == nil {
-			err = exec(insertCompanyFilters)
-		}
+		err := exec(insertCompanyFilters)
 		if err == nil {
 			err = exec(`INSERT INTO private.company_filter_years (an) VALUES ($1)`, year)
 		}
@@ -127,20 +156,42 @@ func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []
 	return nil
 }
 
+// numberPlaces sets each row's PlaceID and returns the places, numbered from 1, with the
+// companies of the first latestCount rows, the latest year's, in each.
+func numberPlaces(companyYears []CompanyYear, latestCount int) []placeRow {
+	placeIDs := map[Place]int32{}
+	var placeRows []placeRow
+	for i := range companyYears {
+		row := &companyYears[i]
+		id, known := placeIDs[row.Place]
+		if !known {
+			id = int32(len(placeRows) + 1)
+			placeIDs[row.Place] = id
+			place := row.Place
+			placeRows = append(placeRows, placeRow{ID: id, County: place.County, UAT: place.UAT, UATKind: place.UATKind,
+				Settlement: place.Settlement, UATLon: place.UATLon, UATLat: place.UATLat, Lon: place.Lon, Lat: place.Lat})
+		}
+		row.PlaceID = id
+		if i < latestCount {
+			placeRows[id-1].Companies++
+		}
+	}
+	return placeRows
+}
+
 // insertCompanyFilters adds the rows of company_year_rows to the filter copy. A missing
 // code, sector or section is stored as 0 or ' ' rather than NULL, which keeps the rows
 // smaller: a row without NULLs needs no null bitmap. Debts are rounded to thousands of RON.
 const insertCompanyFilters = `
 	INSERT INTO private.company_filters (cifra_afaceri, rezultat_net, cui, lon, lat, place_id,
 		numar_salariati, datorii, an, caen, sector, anaf_flags, caen_section_rev2, caen_section_rev3, forma_juridica)
-	SELECT y.cifra_afaceri, y.rezultat_net, y.cui, y.lon, y.lat, p.id, y.numar_salariati,
+	SELECT y.cifra_afaceri, y.rezultat_net, y.cui, y.lon, y.lat, y.place_id, y.numar_salariati,
 	       round(LEAST(GREATEST(y.datorii, 0), 2147483647000) / 1000.0)::INTEGER, y.an,
 	       CASE WHEN y.caen_code ~ '^[0-9]{4}$' THEN y.caen_code::SMALLINT ELSE 0 END,
 	       y.sector, y.anaf_flags,
 	       COALESCE(rev2.section_code, ' ')::"char", COALESCE(rev3.section_code, ' ')::"char",
 	       y.forma_juridica
 	FROM company_year_rows y
-	JOIN private.company_places p ON p.judet = y.judet AND p.localitate = y.localitate
 	LEFT JOIN public.caen_codes rev2 ON rev2.code = y.caen_code AND rev2.version = 2
 	LEFT JOIN public.caen_codes rev3 ON rev3.code = y.caen_code AND rev3.version = 3
 	ORDER BY y.lon, y.lat`
@@ -157,8 +208,8 @@ func latestCompanyYears(companies []Company) []CompanyYear {
 		if company.FinancialYear == latestYear {
 			row := CompanyYear{
 				CUI: company.CUI, Year: company.FinancialYear, Turnover: company.Turnover, NetResult: company.NetResult,
-				Employees: company.Employees, Debts: company.Debts, Flags: company.ANAFFlags, County: company.County,
-				Locality: company.Locality, Sector: company.Sector, Lat: company.Lat, Lon: company.Lon,
+				Employees: company.Employees, Debts: company.Debts, Flags: company.ANAFFlags, Place: company.Place,
+				Sector: company.Sector, Lat: company.Lat, Lon: company.Lon,
 			}
 			if company.Equity < 0 {
 				row.Flags |= NegativeEquity

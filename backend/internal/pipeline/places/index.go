@@ -186,6 +186,26 @@ func (uat *UAT) Contains(point geo.Point) bool {
 	return false
 }
 
+// OSMName is the UAT's name as tagged in OSM.
+func (uat *UAT) OSMName() string { return uat.osmName }
+
+// Centre is where the map writes the UAT's name: its namesake settlement, or else (as for
+// Bucharest, made of sectors) the mean of its settlements' centres; false without either.
+func (uat *UAT) Centre() (geo.Point, bool) {
+	if seat := uat.Settlement(uat.NameKey); seat != nil {
+		return seat.Centre, true
+	}
+	if len(uat.settlements) == 0 {
+		return geo.Point{}, false
+	}
+	var centre geo.Point
+	for _, settlement := range uat.settlements {
+		centre.Lat += settlement.Centre.Lat / float64(len(uat.settlements))
+		centre.Lon += settlement.Centre.Lon / float64(len(uat.settlements))
+	}
+	return centre, true
+}
+
 // Settlement returns the settlement with the given normalized name. Without an exact
 // match it compares folded spellings, then names that only add words ("Fundeni -
 // Dobroești" for Fundeni); either must single out one settlement.

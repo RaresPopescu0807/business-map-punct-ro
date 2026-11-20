@@ -13,7 +13,7 @@ import (
 
 // LocateYears places the companies in their past years, once the companies are placed. A
 // year's address that is the same place as the company's today (address.SamePlace) takes
-// the company's point and place names, so that a company that did not move stays put from
+// the company's point and place, so that a company that did not move stays put from
 // year to year, however differently the year's dump of the register wrote its address.
 // Any other is placed like a company's.
 func LocateYears(index *places.Index, companies []repository.Company, pastYears []repository.CompanyYear) {
@@ -34,7 +34,7 @@ func LocateYears(index *places.Index, companies []repository.Company, pastYears 
 		pastYear, company := &pastYears[i], &companies[companyIndex[pastYears[i].CUI]]
 		if samePlace[i] {
 			pastYear.County, pastYear.Locality, pastYear.Sector = company.County, company.Locality, company.Sector
-			pastYear.Lat, pastYear.Lon = company.Lat, company.Lon
+			pastYear.Lat, pastYear.Lon, pastYear.Place = company.Lat, company.Lon, company.Place
 		} else {
 			moved = append(moved, i)
 			movedByYear[pastYear.Year]++
@@ -45,10 +45,13 @@ func LocateYears(index *places.Index, companies []repository.Company, pastYears 
 	for j, i := range moved {
 		movedAddresses[j], scatterSeeds[j] = yearAddress(&pastYears[i]), uint64(pastYears[i].CUI)
 	}
-	placements := newResolver(index).resolveAddresses(movedAddresses, scatterSeeds)
+	resolver := newResolver(index)
+	placementQueries, unresolvedReasons := resolver.buildQueries(movedAddresses)
+	placements := resolver.placeQueries(placementQueries, unresolvedReasons, scatterSeeds, highestNumbersOnStreets(placementQueries))
 	countByPrecision := map[placement_rules.Precision]int{}
 	for j, i := range moved {
 		countByPrecision[placements[j].Precision]++
+		pastYears[i].Place = placeOf(pastYears[i].County, placementQueries[j])
 		pastYears[i].Lat, pastYears[i].Lon = 0, 0
 		if placements[j].Precision != placement_rules.Unresolved {
 			pastYears[i].Lat, pastYears[i].Lon = microDegrees(placements[j].Point.Lat), microDegrees(placements[j].Point.Lon)
