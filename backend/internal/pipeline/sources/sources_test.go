@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
 func writeFile(t *testing.T, directory, name, content string) string {
@@ -60,6 +62,40 @@ func TestReadONRCRejectsUnknownLayout(t *testing.T) {
 	}
 }
 
+const onrcDumpHeader = "\ufeffDENUMIRE^CUI^COD_INMATRICULARE^EUID^STARE_FIRMA^ADRESA_COMPLETA^ADR_TARA^ADR_LOCALITATE^ADR_JUDET^ADR_DEN_STRADA^ADR_DEN_NR_STRADA^ADR_BLOC^ADR_SCARA^ADR_ETAJ^ADR_APARTAMENT^ADR_COD_POSTAL^ADR_SECTOR^ADR_COMPLETARE\n"
+
+func TestReadONRCDump(t *testing.T) {
+	directory := t.TempDir()
+	writeFile(t, directory, "02_3firme_neradiate_cu_sediu_2023-01-07.csv", onrcDumpHeader+
+		"NEW SEAT SRL^3474203^J23/1/2022^X^1048,2141^...^România^Oraş Otopeni^Ilfov^GEORGE ENESCU^48B^^^^^^^\n"+
+		"PAUSED SRL^412052^J40/1116/1991^X^1074^...^România^Bucureşti Sectorul 5^Bucureşti^CAP. IVAN ANGHELACHE^10^M 25^^^32^64191^5^\n")
+	// The struck-off file is read first: the still-registered row wins over a company's old seat.
+	writeFile(t, directory, "03_4firme_radiate_cu_sediu_2023-01-07.csv", onrcDumpHeader+
+		"OLD SEAT SRL^3474203^J40/5594/1992^X^1084^...^România^Bucureşti Sectorul 2^Bucureşti^TEIUL DOAMNEI^8^^^^^^2^\n"+
+		"CLOSED SRL^777^J1/1/2000^X^1084^...^România^Municipiul Cluj-Napoca^Cluj^X^1^^^^^^^\n")
+	writeFile(t, directory, "00_1firme_neradiate_fara_sediu_2023-01-07.csv", onrcDumpHeader+"NO SEAT SRL^888^X^X^1048^^^^^^^^^^^^^\n")
+
+	registrations, _, err := readONRCDump(directory, func(cui int32) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(registrations) != 3 {
+		t.Fatalf("got %d registrations, want 3: %+v", len(registrations), registrations)
+	}
+	if moved := registrations[3474203]; moved.Name != "NEW SEAT SRL" || moved.Locality != "Oraş Otopeni" || moved.StreetNumber != "48B" || moved.Flags != 0 {
+		t.Errorf("moved company = %+v", moved)
+	}
+	if paused := registrations[412052]; paused.Flags != repository.ANAFSuspended || paused.Block != "M 25" || paused.Sector != 5 {
+		t.Errorf("temporarily inactive company = %+v", paused)
+	}
+	if closed := registrations[777]; closed.Flags != repository.ANAFStruckOff {
+		t.Errorf("struck-off company = %+v", closed)
+	}
+	if _, _, err := readONRCDump(t.TempDir(), func(int32) bool { return true }); err == nil {
+		t.Error("an empty directory read without an error")
+	}
+}
+
 const anafHeader = "CUI,CAEN,I1,I2,I3,I4,I5,I6,I7,I8,I9,I10,I11,I12,I13,I14,I15,I16,I17,I18,I19,I20\n"
 
 func TestReadFinancials(t *testing.T) {
@@ -68,28 +104,42 @@ func TestReadFinancials(t *testing.T) {
 		"25629090,111,1254618,1034770,705371,52091,174970,,1321662,,,967726,2200,,1081448,977470,916347,61123,0,34283,0,2\n")
 	writeFile(t, directory, "WEB_BL_BS_SL_AN2025.txt", anafHeader+
 		"13455578,3109,,,,,,,,,,,,,26687035,,,0,1601698,0,1601698,126\n")
-	writeFile(t, directory, "WEB_UU_AN2024.txt", anafHeader+"1,111,,,,,,,,,,,,,1,,,,,1,,1\n")
+	writeFile(t, directory, "WEB_UU_AN2024.txt", anafHeader+"1,111,,,,,,,,,,,,,1,,,,,1,,9999999\n")
 	writeFile(t, directory, "notes.md", "not a statement")
 
-	statements, year, err := readFinancialStatements(directory)
+	statementsByYear, err := readFinancialStatements(directory, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if year != 2025 || len(statements) != 2 {
-		t.Fatalf("year %d, %d statements; want 2025 and 2", year, len(statements))
+	statements := statementsByYear[2025]
+	if len(statementsByYear) != 1 || len(statements) != 2 {
+		t.Fatalf("%d years, %d statements for 2025; want only 2025, with 2", len(statementsByYear), len(statements))
 	}
-	if got := statements[25629090]; got != (financialStatement{CAEN: "0111", Turnover: 1081448, NetProfit: 34283, Employees: 2}) {
+	if got := statements[25629090]; got != (financialStatement{CAEN: "0111", Turnover: 1081448, NetProfit: 34283, Employees: 2,
+		FixedAssets: 1254618, CurrentAssets: 1034770, Debts: 1321662, Equity: 967726, Revenue: 977470, Expenses: 916347}) {
 		t.Errorf("small company = %+v", got)
 	}
 	if got := statements[13455578]; got != (financialStatement{CAEN: "3109", Turnover: 26687035, NetLoss: 1601698, Employees: 126}) {
 		t.Errorf("loss-making company = %+v", got)
+	}
+
+	// From 2024 on: both years, and an impossible number of employees counts as none.
+	statementsByYear, err = readFinancialStatements(directory, 2024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := statementsByYear[2024][1]; len(statementsByYear) != 2 || got != (financialStatement{CAEN: "0111", Turnover: 1, NetProfit: 1}) {
+		t.Errorf("%d years, 2024 statement %+v", len(statementsByYear), got)
+	}
+	if _, err := readFinancialStatements(directory, 2023); err == nil || !strings.Contains(err.Error(), "2023") {
+		t.Errorf("err = %v, want the missing year reported", err)
 	}
 }
 
 func TestReadFinancialsRejectsBadValues(t *testing.T) {
 	directory := t.TempDir()
 	writeFile(t, directory, "WEB_UU_AN2025.txt", anafHeader+"123,111,,,,,,,,,,,,,12.5,,,,,,,1\n")
-	if _, _, err := readFinancialStatements(directory); err == nil || !strings.Contains(err.Error(), ":2:") {
+	if _, err := readFinancialStatements(directory, 0); err == nil || !strings.Contains(err.Error(), ":2:") {
 		t.Errorf("err = %v, want the bad line reported", err)
 	}
 }

@@ -2,6 +2,7 @@ package tax_payers
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
@@ -21,7 +22,8 @@ func decodeTaxpayer(t *testing.T, taxpayer map[string]any) taxpayerJSON {
 }
 
 func TestClassify(t *testing.T) {
-	const found, vat = repository.ANAFFound, repository.ANAFVAT
+	// The fixture's ownership is Romanian and foreign private capital.
+	const found, vat = repository.ANAFFound | repository.ANAFForeignCapital, repository.ANAFVAT
 	tests := []struct {
 		name              string
 		registrationState any
@@ -64,12 +66,13 @@ func TestNewRecordOfTheFixture(t *testing.T) {
 	decoded := decodeTaxpayer(t, fixtureTaxpayer(t))
 	cuiRecord := newRecord(&decoded)
 	want := record{
-		checkedOn: "2026-11-12", flags: repository.ANAFFound | repository.ANAFVAT, state: "INREGISTRAT", caen: "4754",
+		checkedOn: "2026-11-12", flags: repository.ANAFFound | repository.ANAFVAT | repository.ANAFForeignCapital, state: "INREGISTRAT", caen: "4754",
 		seat:         anafAddress{county: "MUNICIPIUL BUCUREŞTI", locality: "Sector 6 Mun. Bucureşti", street: "Şos. Virtuţii", number: "148", postcode: "60787"},
 		domicile:     anafAddress{county: "MUNICIPIUL BUCUREŞTI", locality: "Sector 2 Mun. Bucureşti", street: "Str. Gara Herăstrău", number: "6"},
 		domicileLine: "MUNICIPIUL BUCUREŞTI, SECTOR 2, STR. GARA HERĂSTRĂU, NR.6, CLADIREA GLOBALWORTH SQUARE, ET.1,2,3,5,8",
+		vatPeriods:   []repository.DateRange{{From: "2002-02-01"}},
 	}
-	if cuiRecord != want {
+	if !reflect.DeepEqual(cuiRecord, want) {
 		t.Errorf("record %+v\nwant   %+v", cuiRecord, want)
 	}
 }

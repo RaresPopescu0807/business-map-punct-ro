@@ -6,13 +6,19 @@ import { FilterFinancials } from './FilterFinancials';
 import type { CountyInfo, SectorInfo } from '../../lib/counties';
 import type { FilterState } from '../../lib/types';
 import { formatRON } from '../../lib/format';
+import { OptionButton } from './fields';
 
 interface SidebarProps {
   isOpen: boolean;
   filters: FilterState;
+  years: number[]; // the years the map shows, oldest first
+  year: number | null; // the one it shows
+  onYearChange: (year: number) => void;
   totalFilteredCount: number;
   totalTurnoverFiltered: number;
   totalEmployeesFiltered: number;
+  totalNetResult: number;
+  totalDebts: number;
   onFiltersChange: (patch: Partial<FilterState>) => void;
   onCountySelect: (county: CountyInfo | null, sector?: SectorInfo | null) => void;
   onResetFilters: () => void;
@@ -30,20 +36,33 @@ const Stat: React.FC<{ label: string; valueClassName: string; children: React.Re
   </div>
 );
 
+// An amount in RON. formatRON gives "<amount> <unit>", e.g. "2583.27 Miliarde RON": the
+// spelled-out unit doesn't fit beside the number, so it goes on its own line.
+const MoneyStat: React.FC<{ label: string; amount: number; valueClassName: string }> = ({ label, amount, valueClassName }) => {
+  const [number, ...unitWords] = formatRON(amount).split(' ');
+  return (
+    <Stat label={label} valueClassName={valueClassName}>
+      {number}
+      <span className="block text-[10px] font-medium opacity-70">{unitWords.join(' ')}</span>
+    </Stat>
+  );
+};
+
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   filters,
+  years,
+  year,
+  onYearChange,
   totalFilteredCount,
   totalTurnoverFiltered,
   totalEmployeesFiltered,
+  totalNetResult,
+  totalDebts,
   onFiltersChange,
   onCountySelect,
   onResetFilters,
 }) => {
-  // formatRON gives "<amount> <unit>", e.g. "2583.27 Miliarde RON".
-  const [turnoverAmount, ...unitWords] = formatRON(totalTurnoverFiltered).split(' ');
-  const turnoverUnit = unitWords.join(' ');
-
   return (
     <aside
       className={`fixed top-0 left-0 bottom-0 z-40 w-80 sm:w-96 bg-white/95 backdrop-blur-xl border-r border-slate-200/80 shadow-2xl flex flex-col transition-transform duration-300 ease-in-out ${
@@ -58,7 +77,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <div>
             <h1 className="text-base font-bold text-slate-900 leading-tight">Harta Afacerilor</h1>
-            <p className="text-[11px] text-slate-500">România • 2025</p>
+            <p className="text-[11px] text-slate-500">România{year !== null && ` • ${year}`}</p>
           </div>
         </div>
 
@@ -72,15 +91,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
+      {/* The year the map shows: the companies that filed for it, where they were then */}
+      {years.length > 1 && (
+        <div className="px-4 pt-3 pb-1 bg-slate-50">
+          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${years.length}, minmax(0, 1fr))` }}>
+            {years.map((option) => (
+              <OptionButton key={option} selected={option === year} onClick={() => onYearChange(option)}>
+                {option}
+              </OptionButton>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Aggregate Stats Card */}
-      <div className="p-4 bg-slate-50 border-b border-slate-100 grid grid-cols-3 gap-2 text-center">
-        <Stat label="Companii" valueClassName="text-slate-900">{totalFilteredCount.toLocaleString('ro-RO')}</Stat>
-        {/* The spelled-out unit doesn't fit beside the number, so it goes on its own line */}
-        <Stat label="Cifră Afaceri" valueClassName="text-brand-600">
-          {turnoverAmount}
-          <span className="block text-[10px] font-medium text-brand-600/70">{turnoverUnit}</span>
-        </Stat>
-        <Stat label="Salariați" valueClassName="text-slate-900">{totalEmployeesFiltered.toLocaleString('ro-RO')}</Stat>
+      <div className="p-4 bg-slate-50 border-b border-slate-100 space-y-2 text-center">
+        <div className="grid grid-cols-3 gap-2">
+          <Stat label="Companii" valueClassName="text-slate-900">{totalFilteredCount.toLocaleString('ro-RO')}</Stat>
+          <MoneyStat label="Cifră Afaceri" amount={totalTurnoverFiltered} valueClassName="text-brand-600" />
+          <Stat label="Salariați" valueClassName="text-slate-900">{totalEmployeesFiltered.toLocaleString('ro-RO')}</Stat>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <MoneyStat
+            label="Rezultat Net"
+            amount={totalNetResult}
+            valueClassName={totalNetResult < 0 ? 'text-rose-600' : 'text-emerald-600'}
+          />
+          <MoneyStat label="Datorii" amount={totalDebts} valueClassName="text-slate-900" />
+        </div>
       </div>
 
       {/* Scrollable Filters */}

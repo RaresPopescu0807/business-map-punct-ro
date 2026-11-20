@@ -2,9 +2,11 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,11 +15,11 @@ import (
 	"github.com/jmoiron/sqlx/reflectx"
 )
 
-// public.companies is the table the map is built from. The import recreates it once
-// a year (see RecreateCompanies); the snapshot reads it through
-// private.company_filters (company_filters.go).
+// public.companies holds every company the map shows, in any of its years. The import
+// recreates it once a year (see RecreateCompanies); the map's points and filters read each
+// year from private.company_filters (company_filters.go).
 
-// Company is one companies row: the company from the register and its financial
+// Company is one companies row: the company from the register and its latest financial
 // statement, and where the geocoder placed it. Each field's db tag names its column; a
 // field tagged "null" stores its zero value as NULL.
 type Company struct {
@@ -42,6 +44,12 @@ type Company struct {
 	Turnover         int64  `db:"cifra_afaceri"`
 	NetResult        int64  `db:"rezultat_net"`
 	Employees        int32  `db:"numar_salariati"`
+	FixedAssets      int64  `db:"active_imobilizate,null"` // the balance sheet of the same statement
+	CurrentAssets    int64  `db:"active_circulante,null"`
+	Debts            int64  `db:"datorii,null"`
+	Equity           int64  `db:"capitaluri_proprii,null"`
+	Revenue          int64  `db:"venituri_totale,null"`
+	Expenses         int64  `db:"cheltuieli_totale,null"`
 	Lat              int32  `db:"latitude"`          // micro-degrees, 0 when not placed
 	Lon              int32  `db:"longitude"`         // micro-degrees, 0 when not placed
 	GeocodePrecision int16  `db:"geocode_precision"` // 0 when not placed
@@ -49,6 +57,21 @@ type Company struct {
 	ANAFFlags      int16  `db:"anaf_flags"`             // the ANAF* bits below, 0 without ANAF
 	ANAFCheckedOn  string `db:"anaf_verificat_la,null"` // YYYY-MM-DD
 	FiscalDomicile string `db:"domiciliu_fiscal,null"`  // only when it is not the seat
+
+	VATPeriods []DateRange `db:"-"` // ANAF's VAT registrations, for the VAT of past years
+}
+
+// DateRange runs from From to To (YYYY-MM-DD); To is "" while it lasts.
+type DateRange struct{ From, To string }
+
+// VATRegisteredOn reports whether ANAF's VAT registrations cover date (YYYY-MM-DD).
+func (company *Company) VATRegisteredOn(date string) bool {
+	for _, period := range company.VATPeriods {
+		if period.From <= date && (period.To == "" || period.To > date) {
+			return true
+		}
+	}
+	return false
 }
 
 // The bits of Company.ANAFFlags. web/src/lib/types.ts repeats them.
@@ -62,34 +85,38 @@ const (
 	ANAFEFactura
 	ANAFVATOnCollection
 	ANAFPlacedAtFiscalDomicile // set by the geocoder
+	ANAFForeignCapital         // owned wholly or partly by foreign private capital
+	ANAFStateCapital           // owned wholly or partly by the state
+	NegativeEquity             // the year's statement has negative equity; only in the filter copy
 
+	ANAFOwnership    = ANAFForeignCapital | ANAFStateCapital
 	ANAFNotOperating = ANAFInactive | ANAFStruckOff | ANAFSuspended | ANAFWindingUp
 )
 
-// companyColumnFields are Company's fields, in order, as the sqlx mapper reads their tags.
-func (repo *Repository) companyColumnFields() []*reflectx.FieldInfo {
-	return repo.db.Mapper.TypeMap(reflect.TypeFor[Company]()).Tree.Children
+// columnFields are the fields of the row type T that have a column, in order, as the sqlx
+// mapper reads their tags. The mapper leaves a nil for a field tagged db:"-".
+func columnFields[T any](repo *Repository) []*reflectx.FieldInfo {
+	return slices.DeleteFunc(slices.Clone(repo.db.Mapper.TypeMap(reflect.TypeFor[T]()).Tree.Children),
+		func(columnField *reflectx.FieldInfo) bool { return columnField == nil })
 }
 
-// companyColumnValues returns company's values in the order of columnFields.
-func companyColumnValues(columnFields []*reflectx.FieldInfo, company *Company) []any {
-	companyStruct := reflect.ValueOf(company).Elem()
-	columnValues := make([]any, len(columnFields))
+// columnValues returns row's values in the order of columnFields.
+func columnValues[T any](columnFields []*reflectx.FieldInfo, row *T) []any {
+	rowStruct := reflect.ValueOf(row).Elem()
+	values := make([]any, len(columnFields))
 	for i, columnField := range columnFields {
-		fieldValue := companyStruct.FieldByIndex(columnField.Index)
+		fieldValue := rowStruct.FieldByIndex(columnField.Index)
 		if _, nullable := columnField.Options["null"]; !nullable || !fieldValue.IsZero() {
-			columnValues[i] = fieldValue.Interface()
+			values[i] = fieldValue.Interface()
 		}
 	}
-	return columnValues
+	return values
 }
 
 // RecreateCompanies empties the companies table and loads companies into it. The secondary
 // indexes are dropped during the load and rebuilt after, which is faster than updating them
-// row by row, and emptying the table frees its space at once: the database stays under the
-// Supabase free tier's 500 MB. While it loads, the web app's search and company details,
-// which read the table, find nothing; the map's filters read private.company_filters, which
-// keeps the old companies until the snapshot refreshes it.
+// row by row, and emptying the table frees its space at once. While it loads, the web app's
+// search and company details, which read the table, find nothing.
 func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Company) error {
 	fmt.Printf("    database size before: %s\n", repo.databaseSize(ctx))
 	err := repo.withoutCompanyIndexes(ctx, func() error {
@@ -97,7 +124,12 @@ func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Compa
 			return fmt.Errorf("empty %s: %w", repo.companiesTable, err)
 		}
 		loadStarted := time.Now()
-		loadedCount, err := repo.copyCompanies(ctx, companies)
+		connection, err := repo.db.Conn(ctx)
+		if err != nil {
+			return err
+		}
+		defer connection.Close()
+		loadedCount, err := copyRows(ctx, repo, connection, repo.companiesTable, companies)
 		if err != nil {
 			return fmt.Errorf("load companies: %w", err)
 		}
@@ -114,22 +146,17 @@ func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Compa
 	return nil
 }
 
-// copyCompanies bulk-loads companies with COPY, which database/sql does not offer: it runs
-// on the pgx connection under one of the pool's connections.
-func (repo *Repository) copyCompanies(ctx context.Context, companies []Company) (copiedCount int64, err error) {
-	columnFields := repo.companyColumnFields()
-	columnNames := make([]string, len(columnFields))
-	for i, columnField := range columnFields {
+// copyRows bulk-loads rows into table with COPY, which database/sql does not offer: it runs
+// on the pgx connection under connection, which also sees that connection's temporary tables.
+func copyRows[T any](ctx context.Context, repo *Repository, connection *sql.Conn, table string, rows []T) (copiedCount int64, err error) {
+	rowFields := columnFields[T](repo)
+	columnNames := make([]string, len(rowFields))
+	for i, columnField := range rowFields {
 		columnNames[i] = columnField.Name
 	}
-	companyRows := pgx.CopyFromSlice(len(companies), func(i int) ([]any, error) { return companyColumnValues(columnFields, &companies[i]), nil })
-	pooledConnection, err := repo.db.Conn(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer pooledConnection.Close()
-	err = pooledConnection.Raw(func(pgxConnection any) error {
-		copiedCount, err = pgxConnection.(*stdlib.Conn).Conn().CopyFrom(ctx, pgx.Identifier(strings.Split(repo.companiesTable, ".")), columnNames, companyRows)
+	rowSource := pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) { return columnValues(rowFields, &rows[i]), nil })
+	err = connection.Raw(func(pgxConnection any) error {
+		copiedCount, err = pgxConnection.(*stdlib.Conn).Conn().CopyFrom(ctx, pgx.Identifier(strings.Split(table, ".")), columnNames, rowSource)
 		return err
 	})
 	return copiedCount, err

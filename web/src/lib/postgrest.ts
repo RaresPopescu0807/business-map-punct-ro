@@ -22,7 +22,8 @@ export function postgrestBackend(client: PostgrestClient, snapshotUrl: string): 
     filterCompanies: (filter) => client.rpc('filter_companies', filter),
     companiesAt: (location, limit, filter) =>
       client.rpc('businesses_at_location', { p_lat: location.lat, p_lon: location.lon, p_limit: limit, ...filter }),
-    companiesAtCompany: (cui) => client.rpc('businesses_at_location', { p_cui: cui }),
+    companiesAtCompany: (cui, year) => client.rpc('businesses_at_location', { p_cui: cui, p_an: year }),
+    companyHistory: (cui) => client.rpc('company_history', { p_cui: cui }),
     searchCompanies: (query, limit) => client.rpc('search_companies', { p_query: query, p_limit: limit }),
     caenCodes: (revision) =>
       client.select('caen_codes', 'section_code, section_name, division_code, division_name', 'version', revision),

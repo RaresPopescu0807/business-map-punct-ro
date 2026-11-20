@@ -14,19 +14,20 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
-// Where the snapshot lives in storage; on Supabase the bucket is created by
+// Where the snapshots live in storage: the most recent year's, and each past year's next
+// to it (see yearName). On Supabase the bucket is created by
 // supabase/migrations/20261020000003_snapshot_bucket.sql.
 const (
 	snapshotBucket = "snapshots"
 	snapshotObject = "snapshot.json.gz"
 )
 
-// Storage is where the snapshot is uploaded for the web app to download.
+// Storage is where the snapshots are uploaded for the web app to download.
 type Storage interface {
-	// Upload replaces the stored snapshot.
-	Upload(ctx context.Context, gzippedSnapshot []byte) error
-	// PublicURL is where the web app downloads the snapshot.
-	PublicURL() string
+	// Upload replaces the stored snapshot named object.
+	Upload(ctx context.Context, object string, gzippedSnapshot []byte) error
+	// PublicURL is where the web app downloads the snapshot named object.
+	PublicURL(object string) string
 }
 
 // SupabaseStorage is the Supabase project the snapshot is uploaded to.
@@ -35,20 +36,22 @@ type SupabaseStorage struct {
 	SecretKey  string // secret (service role) key
 }
 
-func (storage SupabaseStorage) PublicURL() string { return storage.snapshotURL("object/public") }
+func (storage SupabaseStorage) PublicURL(object string) string {
+	return storage.snapshotURL("object/public", object)
+}
 
-// snapshotURL returns the URL of the snapshot under a Storage apiRoute, e.g. "object" for
-// uploads.
-func (storage SupabaseStorage) snapshotURL(apiRoute string) string {
-	return strings.TrimSuffix(storage.ProjectURL, "/") + "/storage/v1/" + apiRoute + "/" + snapshotBucket + "/" + snapshotObject
+// snapshotURL returns the URL of the snapshot named object under a Storage apiRoute, e.g.
+// "object" for uploads.
+func (storage SupabaseStorage) snapshotURL(apiRoute, object string) string {
+	return strings.TrimSuffix(storage.ProjectURL, "/") + "/storage/v1/" + apiRoute + "/" + snapshotBucket + "/" + object
 }
 
 // Upload replaces the stored snapshot. The CDN in front of Storage may serve the previous
 // one for up to the max-age below.
-func (storage SupabaseStorage) Upload(ctx context.Context, gzippedSnapshot []byte) error {
+func (storage SupabaseStorage) Upload(ctx context.Context, object string, gzippedSnapshot []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, storage.snapshotURL("object"), bytes.NewReader(gzippedSnapshot))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, storage.snapshotURL("object", object), bytes.NewReader(gzippedSnapshot))
 	if err != nil {
 		return err
 	}
@@ -78,12 +81,12 @@ type S3Storage struct {
 	SecretAccessKey string // AWS_SECRET_ACCESS_KEY
 }
 
-// PublicURL is where a public_read bucket serves the snapshot.
-func (storage S3Storage) PublicURL() string {
-	return strings.TrimSuffix(storage.Endpoint, "/") + "/" + snapshotBucket + "/" + snapshotObject
+// PublicURL is where a public_read bucket serves the snapshot named object.
+func (storage S3Storage) PublicURL(object string) string {
+	return strings.TrimSuffix(storage.Endpoint, "/") + "/" + snapshotBucket + "/" + object
 }
 
-func (storage S3Storage) Upload(ctx context.Context, gzippedSnapshot []byte) error {
+func (storage S3Storage) Upload(ctx context.Context, object string, gzippedSnapshot []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	client := s3.New(s3.Options{
@@ -96,7 +99,7 @@ func (storage S3Storage) Upload(ctx context.Context, gzippedSnapshot []byte) err
 	})
 	_, err := client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:       aws.String(snapshotBucket),
-		Key:          aws.String(snapshotObject),
+		Key:          aws.String(object),
 		Body:         bytes.NewReader(gzippedSnapshot),
 		ContentType:  aws.String("application/gzip"),
 		CacheControl: aws.String("max-age=3600"),

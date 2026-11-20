@@ -34,7 +34,52 @@ func newCompany(registration onrcRegistration, statement financialStatement, yea
 		Turnover:         statement.Turnover,
 		NetResult:        statement.NetProfit - statement.NetLoss,
 		Employees:        statement.Employees,
+		FixedAssets:      statement.FixedAssets,
+		CurrentAssets:    statement.CurrentAssets,
+		Debts:            statement.Debts,
+		Equity:           statement.Equity,
+		Revenue:          statement.Revenue,
+		Expenses:         statement.Expenses,
 	}
+}
+
+// newCompanyYear is a company in a past year: that year's statement, and its address and
+// state in the register at the end of the year (registration), which the geocoder places.
+// An address the dump writes as today's register does (today) takes today's strings, and
+// any other a copy, so that the dump's rows are not kept in memory with it.
+func newCompanyYear(today, registration onrcRegistration, statement financialStatement, year int16) repository.CompanyYear {
+	if sameAddress(today, registration) {
+		registration.County, registration.Locality, registration.Street = today.County, today.Locality, today.Street
+		registration.StreetNumber, registration.Block, registration.PostalCode = today.StreetNumber, today.Block, today.PostalCode
+	} else {
+		registration.County, registration.Locality, registration.Street = strings.Clone(registration.County), strings.Clone(registration.Locality), strings.Clone(registration.Street)
+		registration.StreetNumber, registration.Block, registration.PostalCode = strings.Clone(registration.StreetNumber), strings.Clone(registration.Block), strings.Clone(registration.PostalCode)
+	}
+	flags := registration.Flags
+	if statement.Equity < 0 {
+		flags |= repository.NegativeEquity
+	}
+	return repository.CompanyYear{
+		CUI:          registration.CUI,
+		Year:         year,
+		Turnover:     statement.Turnover,
+		NetResult:    statement.NetProfit - statement.NetLoss,
+		Employees:    statement.Employees,
+		Debts:        statement.Debts,
+		Flags:        flags,
+		County:       registration.County,
+		Locality:     registration.Locality,
+		Sector:       int16(address.ParseLocality(registration.County, registration.Locality, int(registration.Sector)).Sector),
+		Street:       registration.Street,
+		StreetNumber: registration.StreetNumber,
+		Block:        registration.Block,
+		PostalCode:   registration.PostalCode,
+	}
+}
+
+func sameAddress(first, second onrcRegistration) bool {
+	return first.County == second.County && first.Locality == second.Locality && first.Street == second.Street &&
+		first.StreetNumber == second.StreetNumber && first.Block == second.Block && first.PostalCode == second.PostalCode
 }
 
 // formatAddress renders the display address, e.g.

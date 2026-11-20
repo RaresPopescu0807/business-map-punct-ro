@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   X, Building2, MapPin, Calendar, TrendingUp, Users, DollarSign,
-  FileText, ChevronLeft, ChevronRight, ChevronDown, Landmark, ShieldCheck, type LucideIcon
+  FileText, ChevronLeft, ChevronRight, ChevronDown, Landmark, ShieldCheck, Scale, type LucideIcon
 } from 'lucide-react';
 
 import { ANAF_FLAGS, type CompanyDetails } from '../../lib/types';
 import { formatRON } from '../../lib/format';
+import { CompanyHistory } from './CompanyHistory';
 
 // Legal forms of self-employed people, whose badge has its own colour.
 const INDEPENDENT_FORMS = ['PFA', 'II', 'IF', 'PF'];
@@ -29,12 +30,15 @@ function wrapIndex(index: number, step: number, count: number): number {
 interface CompanyModalProps {
   companies: CompanyDetails[] | null;
   selectedCui?: number | null;
+  // The years the map shows, oldest first.
+  years: number[];
   onClose: () => void;
 }
 
 export const CompanyModal: React.FC<CompanyModalProps> = ({
   companies,
   selectedCui,
+  years,
   onClose
 }) => {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
@@ -89,9 +93,10 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
     setCurrentIndex((prev) => wrapIndex(prev, delta, companies.length));
   };
 
+  // No backdrop blur: re-blurring the map's WebGL canvas on every repaint makes it flicker.
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/70 animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
@@ -214,7 +219,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         <div className="p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto text-slate-700 text-sm overscroll-contain">
           {/* Address & Registration */}
           <div className="grid grid-cols-1 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            <Detail icon={MapPin} label="Adresă Sediu">
+            {/* Today's seat, also in a past year, when the company may have been elsewhere */}
+            <Detail icon={MapPin} label="Adresă Sediu (actuală)">
               <span className="font-medium text-slate-800">{company.adresa_completa || `${company.localitate}, Jud. ${company.judet}`}</span>
             </Detail>
 
@@ -266,6 +272,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
 
             <Financials company={company} />
           </div>
+
+          <CompanyHistory cui={company.cui} shownYear={company.an_financiar} years={years} />
         </div>
 
         {/* Footer */}
@@ -289,6 +297,8 @@ const TaxpayerStatus: React.FC<{ company: CompanyDetails }> = ({ company }) => {
     { text: flags & ANAF_FLAGS.vat ? 'Plătitor TVA' : 'Neplătitor TVA', highlight: (flags & ANAF_FLAGS.vat) !== 0 },
     ...(flags & ANAF_FLAGS.eFactura ? [{ text: 'RO e-Factura', highlight: false }] : []),
     ...(flags & ANAF_FLAGS.vatOnCollection ? [{ text: 'TVA la încasare', highlight: false }] : []),
+    ...(flags & ANAF_FLAGS.foreignCapital ? [{ text: 'Capital străin', highlight: false }] : []),
+    ...(flags & ANAF_FLAGS.stateCapital ? [{ text: 'Capital de stat', highlight: false }] : []),
   ];
   const checkedOn = company.anaf_verificat_la && ` la ${new Date(company.anaf_verificat_la).toLocaleDateString('ro-RO')}`;
   return (
@@ -397,6 +407,53 @@ const Financials: React.FC<{ company: CompanyDetails }> = ({ company }) => {
           )}
         </div>
       </div>
+
+      <div className="p-3 rounded-xl border col-span-2 bg-slate-50 border-slate-100">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+            <Landmark className="w-3.5 h-3.5" />
+            Datorii
+          </div>
+          <span className="text-xs font-bold text-slate-800">{formatRON(company.datorii)}</span>
+        </div>
+        {company.capitaluri_negative && (
+          <span className="mt-1.5 inline-block text-[11px] font-semibold text-rose-700 bg-rose-100/80 px-2 py-0.5 rounded">
+            Capitaluri proprii negative
+          </span>
+        )}
+      </div>
+
+      <BalanceSheet company={company} />
+    </div>
+  );
+};
+
+// The balance sheet of the company's latest statement, when the popup shows that year.
+const BalanceSheet: React.FC<{ company: CompanyDetails }> = ({ company }) => {
+  const lines = [
+    { label: 'Active imobilizate', value: company.active_imobilizate },
+    { label: 'Active circulante', value: company.active_circulante },
+    { label: 'Capitaluri proprii', value: company.capitaluri_proprii },
+    { label: 'Venituri totale', value: company.venituri_totale },
+    { label: 'Cheltuieli totale', value: company.cheltuieli_totale },
+  ];
+  if (lines.every((line) => line.value == null)) return null;
+  return (
+    <div className="p-3 rounded-xl border col-span-2 bg-white border-slate-200">
+      <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1.5">
+        <Scale className="w-3.5 h-3.5" />
+        Bilanț
+      </div>
+      <dl className="space-y-1">
+        {lines.map((line) => (
+          <div key={line.label} className="flex justify-between text-xs">
+            <dt className="text-slate-500">{line.label}</dt>
+            <dd className={`font-semibold ${(line.value ?? 0) < 0 ? 'text-rose-700' : 'text-slate-800'}`}>
+              {formatRON(line.value ?? 0)}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 };

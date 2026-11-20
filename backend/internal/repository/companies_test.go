@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"reflect"
 	"testing"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/config"
@@ -72,7 +73,7 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 		storedByCUI[company.CUI] = company
 	}
 	for _, want := range []Company{placedCompany, unplacedCompany} {
-		if got := storedByCUI[want.CUI]; got != want {
+		if got := storedByCUI[want.CUI]; !reflect.DeepEqual(got, want) {
 			t.Errorf("stored %+v\nwant   %+v", got, want)
 		}
 	}

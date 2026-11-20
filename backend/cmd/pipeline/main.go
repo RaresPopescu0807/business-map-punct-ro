@@ -1,10 +1,11 @@
 // Command pipeline rebuilds the companies table and the map snapshot:
 //
-//	pipeline import    read the ONRC register and ANAF financial statements (and, with -anaf,
-//	                   ANAF's taxpayer status from the consumer project), place the companies on the map from
-//	                   their address and OpenStreetMap, and recreate the companies table
-//	pipeline snapshot  refresh the web app's filters, rebuild the map snapshot and upload
-//	                   it to Supabase Storage
+//	pipeline import    read the ONRC register, its yearly dumps and ANAF financial statements
+//	                   from FIRST_YEAR on (and, with -anaf, ANAF's taxpayer status from the
+//	                   consumer project), place the companies on the map from their address
+//	                   in each year and OpenStreetMap, and recreate the companies table and
+//	                   the web app's filters
+//	pipeline snapshot  rebuild the map snapshot of each year and upload them to storage
 //	pipeline all       import and snapshot in sequence
 //	pipeline anaf      queue the companies for the consumer project, which asks ANAF about them
 //
@@ -45,8 +46,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `usage: pipeline <command> [flags]
 
 commands:
-  import     load and place the companies, and recreate the companies table with them
-  snapshot   refresh the filters, rebuild the map snapshot and upload it
+  import     load and place the companies, and recreate the companies table and filters
+  snapshot   rebuild the map snapshot of each year and upload them
   all        import and snapshot in sequence
   anaf       queue the companies for the consumer project, which asks ANAF about them
 
@@ -56,7 +57,8 @@ run "pipeline <command> -h" for the flags of a command`)
 func runCommand(ctx context.Context, configuration *config.Config, command string, commandArgs []string) error {
 	commandFlags := flag.NewFlagSet(command, flag.ExitOnError)
 	pipelineOptions := pipeline.Options{
-		ONRCPath: configuration.ONRCPath, FinancialsDir: configuration.FinancialsDir, OSMPath: configuration.OSMPath,
+		ONRCPath: configuration.ONRCPath, ONRCDumpsDir: configuration.ONRCDumpsDir, FinancialsDir: configuration.FinancialsDir,
+		FirstYear: configuration.FirstYear, OSMPath: configuration.OSMPath,
 		GeocodeReportPath: configuration.GeocodeReportPath, SnapshotPath: configuration.SnapshotPath,
 	}
 	switch {

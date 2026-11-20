@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/joho/godotenv"
 )
@@ -27,8 +28,10 @@ type Config struct {
 
 	// Pipeline inputs.
 	ONRCPath      string // ONRC register export, od_firme.csv
+	ONRCDumpsDir  string // the register's yearly dumps, one directory per past year
 	FinancialsDir string // ANAF financial statements, *AN<year>.txt
 	OSMPath       string // OpenStreetMap extract of Romania, .osm.pbf
+	FirstYear     int16  // FIRST_YEAR: the first year the map shows, 0 for only the latest
 
 	// Pipeline outputs.
 	SnapshotPath      string // map snapshot, also uploaded to storage
@@ -47,6 +50,10 @@ func LoadConfig() *Config {
 		// The direct connection: the pipeline sets session settings, which Neon's pooler drops.
 		databaseURL = os.Getenv("DATABASE_URL_UNPOOLED")
 	}
+	firstYear, err := strconv.Atoi(getEnvOrDefault("FIRST_YEAR", "2021"))
+	if err != nil {
+		panic("FIRST_YEAR: " + err.Error())
+	}
 
 	return &Config{
 		Backend:             backend,
@@ -58,7 +65,9 @@ func LoadConfig() *Config {
 		S3Region:            os.Getenv("AWS_REGION"),
 		S3AccessKeyID:       os.Getenv("AWS_ACCESS_KEY_ID"),
 		S3SecretAccessKey:   os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		ONRCPath:            pathFromEnv("ONRC_PATH", "data/raw_data/09_2026/od_firme.csv"),
+		ONRCPath:            pathFromEnv("ONRC_PATH", "data/raw_data/11_2026/od_firme.csv"),
+		ONRCDumpsDir:        pathFromEnv("ONRC_DUMPS_DIR", "data/raw_data/onrc"),
+		FirstYear:           int16(firstYear),
 		FinancialsDir:       pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
 		OSMPath:             pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
 		SnapshotPath:        pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
