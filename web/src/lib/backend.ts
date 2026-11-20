@@ -1,5 +1,5 @@
 import type { LocationsWire } from './locations';
-import type { CaenItem, CompanyDetails, CompanyYear, SearchResult } from './types';
+import type { CaenItem, CompanyDetails, CompanyYear, PlaceResult, SearchResult } from './types';
 import { createNeonBackend } from './neon';
 import { createSupabaseBackend } from './supabase';
 
@@ -20,6 +20,10 @@ export interface Backend {
   // The company's numbers in every year it filed, oldest first.
   companyHistory(cui: number): Promise<CompanyYear[]>;
   searchCompanies(query: string, limit: number): Promise<SearchResult[]>;
+  // The UATs and settlements with a word of their name starting with the query.
+  searchPlaces(query: string, limit: number): Promise<PlaceResult[]>;
+  // The place whose name the map writes at a point; null when no company is there.
+  locatePlace(name: string, lon: number, lat: number): Promise<PlaceResult | null>;
   // The sections and divisions of a CAEN revision.
   caenCodes(revision: 2 | 3): Promise<CaenItem[]>;
 }

@@ -59,6 +59,7 @@ type Company struct {
 	FiscalDomicile string `db:"domiciliu_fiscal,null"`  // only when it is not the seat
 
 	VATPeriods []DateRange `db:"-"` // ANAF's VAT registrations, for the VAT of past years
+	Place      Place       `db:"-"` // set by the geocoder
 }
 
 // DateRange runs from From to To (YYYY-MM-DD); To is "" while it lasts.

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Briefcase } from 'lucide-react';
 import { backend } from '../../lib/backend';
 import type { CaenItem, FilterState } from '../../lib/types';
-import { CONTROL_CLASS, Field, FilterHeading, OptionButton, SELECT_CLASS } from './fields';
+import { Field, FilterHeading, OptionButton, SELECT_CLASS } from './fields';
 
 const REVISIONS = [
   { revision: 3, label: 'CAEN Rev.3 (2025)' },
@@ -76,7 +76,7 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
       <Field label="Secțiune CAEN">
         <select
           value={filters.caenSection}
-          onChange={(e) => onChange({ caenSection: e.target.value, caenDivision: '', caenCode: '' })}
+          onChange={(e) => onChange({ caenSection: e.target.value, caenDivision: '' })}
           className={SELECT_CLASS}
         >
           <option value="ALL">Toate domeniile de activitate</option>
@@ -91,7 +91,7 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
       <Field label="Diviziune (Ramură)">
         <select
           value={filters.caenDivision}
-          onChange={(e) => onChange({ caenDivision: e.target.value, caenCode: '' })}
+          onChange={(e) => onChange({ caenDivision: e.target.value })}
           className={SELECT_CLASS}
         >
           <option value="">Toate diviziunile</option>
@@ -101,17 +101,6 @@ export const FilterCaen: React.FC<FilterCaenProps> = ({ filters, onChange }) => 
             </option>
           ))}
         </select>
-      </Field>
-
-      <Field label="Cod Clasă Exact (4 cifre)">
-        <input
-          type="text"
-          maxLength={4}
-          value={filters.caenCode}
-          onChange={(e) => onChange({ caenCode: e.target.value })}
-          placeholder="ex: 6210, 5611, 4711..."
-          className={CONTROL_CLASS}
-        />
       </Field>
     </div>
   );

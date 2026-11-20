@@ -72,17 +72,38 @@ export interface CaenItem {
   division_name: string;
 }
 
+// A commune, town or city (UAT) and a village or sector in it, as search_places and
+// locate_place return them. uat_kind is the backend's address.UATKind: UAT_KINDS.
+export interface PlaceResult {
+  judet: string;
+  uat: string;
+  uat_kind: number;
+  settlement: string; // '' for the whole UAT
+  companies?: number; // in the latest year; search_places only
+  lon?: number; // where the map writes its name, 0 when unknown; search_places only
+  lat?: number;
+}
+
+export const UAT_KINDS: Record<number, string> = { 1: 'Mun.', 2: 'Oraș', 3: 'Com.' };
+
+// The place filter: a UAT, or a settlement of it unless the whole UAT is chosen.
+export interface PlaceFilter {
+  uat: string;
+  uatKind: number;
+  settlement: string; // '' when none was picked
+  wholeUat: boolean;
+}
+
 export interface FilterState {
   judet: string;
-  localitate: string;
+  place: PlaceFilter | null;
   sector: number | null;
   caenRevision: 2 | 3;
   caenSection: string; // a section of caenRevision
   caenDivision: string;
-  caenCode: string;
   legalForms: string[];
   minTurnover: number;
-  employeeRange: string; // 'ALL' or a key of EMPLOYEE_BRACKETS
+  employees: [number, number]; // the employee slider's handles: see EMPLOYEE_SLIDER_END
   profitOnly: boolean;
   lossOnly: boolean;
   vatOnly: boolean;

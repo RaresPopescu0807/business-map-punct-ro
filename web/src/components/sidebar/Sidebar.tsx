@@ -3,8 +3,9 @@ import { RotateCcw, Building2 } from 'lucide-react';
 import { FilterLocation } from './FilterLocation';
 import { FilterCaen } from './FilterCaen';
 import { FilterFinancials } from './FilterFinancials';
+import { FilterLegal } from './FilterLegal';
 import type { CountyInfo, SectorInfo } from '../../lib/counties';
-import type { FilterState } from '../../lib/types';
+import type { FilterState, PlaceResult } from '../../lib/types';
 import { formatRON } from '../../lib/format';
 import { OptionButton } from './fields';
 
@@ -21,6 +22,7 @@ interface SidebarProps {
   totalDebts: number;
   onFiltersChange: (patch: Partial<FilterState>) => void;
   onCountySelect: (county: CountyInfo | null, sector?: SectorInfo | null) => void;
+  onPlaceSelect: (place: PlaceResult) => void;
   onResetFilters: () => void;
 }
 
@@ -61,6 +63,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   totalDebts,
   onFiltersChange,
   onCountySelect,
+  onPlaceSelect,
   onResetFilters,
 }) => {
   return (
@@ -111,24 +114,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <MoneyStat label="Cifră Afaceri" amount={totalTurnoverFiltered} valueClassName="text-brand-600" />
           <Stat label="Salariați" valueClassName="text-slate-900">{totalEmployeesFiltered.toLocaleString('ro-RO')}</Stat>
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        {/* Two cards as wide as the three above, centred under them. */}
+        <div className="flex justify-center gap-2 [&>*]:w-[calc((100%-1rem)/3)]">
           <MoneyStat
-            label="Rezultat Net"
+            label="Profit Net"
             amount={totalNetResult}
             valueClassName={totalNetResult < 0 ? 'text-rose-600' : 'text-emerald-600'}
           />
-          <MoneyStat label="Datorii" amount={totalDebts} valueClassName="text-slate-900" />
+          <MoneyStat label="Datorii" amount={totalDebts} valueClassName="text-rose-600" />
         </div>
       </div>
 
       {/* Scrollable Filters */}
       <div className="flex-1 overflow-y-auto p-5 space-y-6 divide-y divide-slate-100">
         <div>
-          <FilterLocation filters={filters} onChange={onFiltersChange} onCountySelect={onCountySelect} />
+          <FilterLocation
+            filters={filters}
+            onChange={onFiltersChange}
+            onCountySelect={onCountySelect}
+            onPlaceSelect={onPlaceSelect}
+          />
         </div>
 
         <div className="pt-5">
           <FilterCaen filters={filters} onChange={onFiltersChange} />
+        </div>
+
+        <div className="pt-5">
+          <FilterLegal filters={filters} onChange={onFiltersChange} />
         </div>
 
         <div className="pt-5">

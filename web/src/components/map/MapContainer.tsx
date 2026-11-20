@@ -37,6 +37,8 @@ interface MapContainerProps {
   showHeatmap: boolean;
   mapTheme?: MapTheme;
   onPointClick: (location: MapLocation) => void;
+  /** A name of a commune, town, city or village clicked on the basemap: its OSM name and point. */
+  onPlaceLabelClick: (name: string, lon: number, lat: number) => void;
   /** Loads the companies at a location for the tooltip, largest turnover first. */
   loadPreview: (location: MapLocation) => Promise<CompanyDetails[]>;
 }
@@ -118,6 +120,26 @@ const PICK_SLOP = 3;
 
 const NO_FEATURES: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
+// The basemap's names of places are the symbol layers of its 'places' source layer; those of
+// kind 'locality' are communes, towns, cities and villages (not countries, counties or
+// neighbourhoods), which can be clicked to filter by them.
+const PLACES_SOURCE_LAYER = 'places';
+const LOCALITY = 'locality';
+
+// The locality name under the pointer: its OSM name (the map writes the English one where
+// there is one) and point.
+function placeLabelAt(evt: MapLayerMouseEvent, layers: string[]): { name: string; lon: number; lat: number } | null {
+  if (layers.length === 0) return null;
+  for (const feature of evt.target.queryRenderedFeatures(evt.point, { layers })) {
+    const name = feature.properties?.name;
+    if (feature.properties?.kind === LOCALITY && typeof name === 'string' && feature.geometry.type === 'Point') {
+      const [lon, lat] = feature.geometry.coordinates;
+      return { name, lon, lat };
+    }
+  }
+  return null;
+}
+
 // The credits of the map's data (OpenStreetMap, CARTO, Mapterhorn): MapLibre gathers them
 // from the style's sources and shows them bottom right, as a line under the legend on wide
 // maps and behind an (i) button on narrow ones. Their looks are in index.css.
@@ -140,6 +162,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
   showHeatmap,
   mapTheme = 'voyager',
   onPointClick,
+  onPlaceLabelClick,
   loadPreview,
 }) => {
   const isDark = mapTheme === 'dark';
@@ -224,11 +247,20 @@ export const MapContainer: React.FC<MapContainerProps> = ({
   // The basemap layers the companies are drawn before, once the map's style has them: until
   // it does (and if a style lacks them), the companies go on top.
   const [before, setBefore] = useState<{ heat?: string; points?: string }>({});
+  const [placeLayers, setPlaceLayers] = useState<string[]>([]);
   const findBasemapLayers = useCallback((evt: MapStyleDataEvent) => {
     const heat = evt.target.getLayer(HEAT_BEFORE) ? HEAT_BEFORE : undefined;
     const points = evt.target.getLayer(POINTS_BEFORE) ? POINTS_BEFORE : undefined;
     setBefore((prev) => (prev.heat === heat && prev.points === points ? prev : { heat, points }));
+    const layers = evt.target
+      .getStyle()
+      .layers.filter((layer) => layer.type === 'symbol' && layer['source-layer'] === PLACES_SOURCE_LAYER)
+      .map((layer) => layer.id);
+    setPlaceLayers((prev) => (prev.join() === layers.join() ? prev : layers));
   }, []);
+
+  // Whether the pointer is on a name of a place, which a click filters by.
+  const [onPlaceLabel, setOnPlaceLabel] = useState(false);
 
   // The hovered location, for the layer that highlights it.
   const hoveredLocation = hover?.location;
@@ -273,13 +305,26 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           handleHover(null);
           onViewStateChange(keepOnRomania(evt.viewState, visibleWidth, size.height));
         }}
-        onMouseMove={(evt) => handleHover(locationAt(evt), evt.point.x, evt.point.y)}
-        onMouseOut={() => handleHover(null)}
+        onMouseMove={(evt) => {
+          // A name of a place lies over the companies' points.
+          const onLabel = placeLabelAt(evt, placeLayers) !== null;
+          setOnPlaceLabel(onLabel);
+          handleHover(onLabel ? null : locationAt(evt), evt.point.x, evt.point.y);
+        }}
+        onMouseOut={() => {
+          setOnPlaceLabel(false);
+          handleHover(null);
+        }}
         onClick={(evt) => {
+          const label = placeLabelAt(evt, placeLayers);
+          if (label) {
+            onPlaceLabelClick(label.name, label.lon, label.lat);
+            return;
+          }
           const location = locationAt(evt);
           if (location) onPointClick(location);
         }}
-        cursor={hover ? 'pointer' : 'default'}
+        cursor={hover || onPlaceLabel ? 'pointer' : 'default'}
         minZoom={minZoom}
         maxZoom={MAX_ZOOM}
         renderWorldCopies={false}

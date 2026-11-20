@@ -1,4 +1,5 @@
 import type { Backend } from './backend';
+import type { PlaceResult } from './types';
 
 // The PostgREST calls the web app makes, which supabase-js and Neon's client both offer.
 // Each returns the rows, or throws the error.
@@ -25,6 +26,9 @@ export function postgrestBackend(client: PostgrestClient, snapshotUrl: string): 
     companiesAtCompany: (cui, year) => client.rpc('businesses_at_location', { p_cui: cui, p_an: year }),
     companyHistory: (cui) => client.rpc('company_history', { p_cui: cui }),
     searchCompanies: (query, limit) => client.rpc('search_companies', { p_query: query, p_limit: limit }),
+    searchPlaces: (query, limit) => client.rpc('search_places', { p_query: query, p_limit: limit }),
+    locatePlace: async (name, lon, lat) =>
+      (await client.rpc<PlaceResult[]>('locate_place', { p_name: name, p_lon: lon, p_lat: lat }))[0] ?? null,
     caenCodes: (revision) =>
       client.select('caen_codes', 'section_code, section_name, division_code, division_name', 'version', revision),
   };

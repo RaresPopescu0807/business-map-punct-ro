@@ -61,15 +61,27 @@ export function decodeLocations(wire: LocationsWire): LocationSet {
   };
 }
 
-// The employee range filter: each FilterState.employeeRange and the [min, max] number of
-// employees it stands for, max null when unbounded.
-const EMPLOYEE_BRACKETS: Record<string, [number, number | null]> = {
-  '0': [0, 0],
-  '1-9': [1, 9],
-  '10-49': [10, 49],
-  '50-249': [50, 249],
-  '250+': [250, null],
-};
+// The employee slider runs from 0 to EMPLOYEE_SLIDER_END on a logarithmic scale, as the
+// companies thin out with size: 0, 10, 100 and 1,000 employees fall at 0, 1/4, 1/2 and 3/4 of
+// it, and its end has no upper limit. FilterState.employees holds the two handles' positions,
+// both ends included.
+export const EMPLOYEE_SLIDER_END = 1000;
+const EMPLOYEE_SCALE_TOP = 10_000;
+export const ALL_EMPLOYEES: [number, number] = [0, EMPLOYEE_SLIDER_END];
+
+// The number of employees at a slider position: every number up to 100, then rounded to two
+// significant digits (1,200, not 1,187).
+export function employeesAt(position: number): number {
+  const employees = Math.pow(EMPLOYEE_SCALE_TOP + 1, position / EMPLOYEE_SLIDER_END) - 1;
+  if (employees < 100) return Math.round(employees);
+  const unit = Math.pow(10, Math.floor(Math.log10(employees)) - 1);
+  return Math.round(employees / unit) * unit;
+}
+
+// The slider position of a number of employees.
+export function employeesPosition(employees: number): number {
+  return (EMPLOYEE_SLIDER_END * Math.log(employees + 1)) / Math.log(EMPLOYEE_SCALE_TOP + 1);
+}
 
 /**
  * The filter as arguments of the Supabase functions (filter_companies,
@@ -78,10 +90,12 @@ const EMPLOYEE_BRACKETS: Record<string, [number, number | null]> = {
 export function filterArgs(filters: FilterState): Record<string, unknown> | null {
   const args: Record<string, unknown> = {};
   if (filters.judet !== 'ALL') args.p_judet = filters.judet;
-  if (filters.localitate) args.p_localitate = filters.localitate;
+  if (filters.place) {
+    args.p_localitate = filters.place.uat;
+    if (!filters.place.wholeUat && filters.place.settlement) args.p_settlement = filters.place.settlement;
+  }
   if (filters.sector !== null) args.p_sector = filters.sector;
-  if (filters.caenCode) args.p_caen_code = filters.caenCode;
-  else if (filters.caenDivision) args.p_caen_division = filters.caenDivision;
+  if (filters.caenDivision) args.p_caen_division = filters.caenDivision;
   else if (filters.caenSection !== 'ALL') {
     // A section letter means another thing in each revision.
     args.p_caen_section = filters.caenSection;
@@ -90,11 +104,9 @@ export function filterArgs(filters: FilterState): Record<string, unknown> | null
   if (filters.legalForms.length > 0) args.p_forma_juridica = filters.legalForms;
   if (filters.minTurnover > 0) args.p_min_turnover = filters.minTurnover;
 
-  const bracket = EMPLOYEE_BRACKETS[filters.employeeRange];
-  if (bracket) {
-    args.p_min_employees = bracket[0];
-    if (bracket[1] !== null) args.p_max_employees = bracket[1];
-  }
+  const [low, high] = filters.employees;
+  if (low > 0) args.p_min_employees = employeesAt(low);
+  if (high < EMPLOYEE_SLIDER_END) args.p_max_employees = employeesAt(high);
 
   if (filters.profitOnly) args.p_profit_only = true;
   if (filters.lossOnly) args.p_loss_only = true;
