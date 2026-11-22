@@ -1,0 +1,147 @@
+# Runs on every push to main (a merged pull request): tests the code, applies the migrations
+# of the consumer Supabase project and of Neon, refreshes Neon's Data API schema cache, then
+# applies neon/neon.ts. Vercel builds the web app from the same push and puts it live only
+# after the "test" and "production" jobs pass (Vercel Deployment Checks).
+# Migrations are applied only here. One applied by hand must also be recorded in
+# supabase_migrations.schema_migrations, or the job fails on it. Data reloads
+# (make pipeline-all with BACKEND=neon) stay manual.
+name: Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One rollout at a time, in merge order.
+concurrency:
+  group: production-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NEON_API: https://console.neon.tech/api/v2
+  NEON_PROJECT_ID: billowing-union-71641885
+  NEON_BRANCH_ID: br-aged-tree-bac9a4ww # the production branch
+  NEON_DATABASE: neondb
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # No secrets in this job: it runs the dependencies' code.
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Test the backend
+        working-directory: backend
+        run: |
+          go vet ./...
+          go test ./...
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  production:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the secrets
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          CONSUMER_DATABASE_URL: ${{ secrets.CONSUMER_DATABASE_URL }}
+        run: |
+          missing=0
+          for name in NEON_API_KEY CONSUMER_DATABASE_URL; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Add the repository secret $name (Settings > Secrets and variables > Actions)"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.2.0
+
+      - name: Apply the consumer project's migrations
+        env:
+          CONSUMER_DATABASE_URL: ${{ secrets.CONSUMER_DATABASE_URL }}
+        run: supabase db push --workdir consumer --remote="$CONSUMER_DATABASE_URL" --yes
+
+      - name: Get the Neon database URL
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          uri=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
+            "$NEON_API/projects/$NEON_PROJECT_ID/connection_uri?branch_id=$NEON_BRANCH_ID&database_name=$NEON_DATABASE&role_name=neondb_owner&pooled=false" \
+            | jq -er .uri)
+          # The Supabase CLI would send channel_binding to Postgres as an unknown setting.
+          url=$(sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//' <<< "$uri")
+          echo "::add-mask::$(sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#' <<< "$url")"
+          echo "::add-mask::$url"
+          echo "NEON_DATABASE_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Apply the migrations to Neon
+        run: supabase db push --workdir . --remote="$NEON_DATABASE_URL" --yes
+
+      - name: Refresh the Data API schema cache
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -X PATCH \
+            -H "Authorization: Bearer $NEON_API_KEY" -H "Content-Type: application/json" -d '{}' \
+            "$NEON_API/projects/$NEON_PROJECT_ID/branches/$NEON_BRANCH_ID/data-api/$NEON_DATABASE"
+
+  neon-config:
+    needs: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: neon
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: neon/package-lock.json
+
+      - run: npm ci
+
+      # Creates the missing services and buckets and redeploys every function. It never changes
+      # an existing bucket's access or deletes anything, and stops before changing anything when
+      # the branch's TTL, protection, compute, Realtime origins or Data API settings differ.
+      - name: Apply neon.ts
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          npx --yes neon@9.6.3 config plan --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID"
+          npx --yes neon@9.6.3 deploy --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID" --no-env-pull
