@@ -1,6 +1,6 @@
 # Runs on every push to main (a merged pull request): tests the code, applies the migrations
-# of the consumer Supabase project and of Neon, refreshes Neon's Data API schema cache, then
-# applies neon/neon.ts. Vercel builds the web app from the same push and puts it live only
+# of the two Neon projects (the map, and the consumer that asks ANAF), refreshes the map's Data
+# API schema cache, then applies neon/neon.ts and consumer/neon.ts. Vercel builds the web app from the same push and puts it live only
 # after the "test" and "production" jobs pass (Vercel Deployment Checks).
 # Migrations are applied only here. One applied by hand must also be recorded in
 # supabase_migrations.schema_migrations, or the job fails on it. Data reloads
@@ -25,6 +25,9 @@ env:
   NEON_PROJECT_ID: billowing-union-71641885
   NEON_BRANCH_ID: br-aged-tree-bac9a4ww # the production branch
   NEON_DATABASE: neondb
+  # The consumer project "Business Map ANAF" (consumer/)
+  CONSUMER_PROJECT_ID: orange-violet-76018258
+  CONSUMER_BRANCH_ID: br-autumn-thunder-bgx3hom9 # its production branch
 
 defaults:
   run:
@@ -73,38 +76,36 @@ jobs:
       - name: Check the secrets
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-          CONSUMER_DATABASE_URL: ${{ secrets.CONSUMER_DATABASE_URL }}
         run: |
-          missing=0
-          for name in NEON_API_KEY CONSUMER_DATABASE_URL; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Add the repository secret $name (Settings > Secrets and variables > Actions)"
-              missing=1
-            fi
-          done
-          exit "$missing"
+          if [ -z "$NEON_API_KEY" ]; then
+            echo "::error::Add the repository secret NEON_API_KEY (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
 
       - uses: supabase/setup-cli@v3
         with:
           version: 3.2.0
 
-      - name: Apply the consumer project's migrations
-        env:
-          CONSUMER_DATABASE_URL: ${{ secrets.CONSUMER_DATABASE_URL }}
-        run: supabase db push --workdir consumer --remote="$CONSUMER_DATABASE_URL" --yes
-
-      - name: Get the Neon database URL
+      - name: Get the Neon database URLs
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          uri=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
-            "$NEON_API/projects/$NEON_PROJECT_ID/connection_uri?branch_id=$NEON_BRANCH_ID&database_name=$NEON_DATABASE&role_name=neondb_owner&pooled=false" \
-            | jq -er .uri)
-          # The Supabase CLI would send channel_binding to Postgres as an unknown setting.
-          url=$(sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//' <<< "$uri")
-          echo "::add-mask::$(sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#' <<< "$url")"
-          echo "::add-mask::$url"
-          echo "NEON_DATABASE_URL=$url" >> "$GITHUB_ENV"
+          # database_url <env name> <project id> <branch id>
+          database_url() {
+            uri=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
+              "$NEON_API/projects/$2/connection_uri?branch_id=$3&database_name=$NEON_DATABASE&role_name=neondb_owner&pooled=false" \
+              | jq -er .uri)
+            # The Supabase CLI would send channel_binding to Postgres as an unknown setting.
+            url=$(sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//' <<< "$uri")
+            echo "::add-mask::$(sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#' <<< "$url")"
+            echo "::add-mask::$url"
+            echo "$1=$url" >> "$GITHUB_ENV"
+          }
+          database_url NEON_DATABASE_URL "$NEON_PROJECT_ID" "$NEON_BRANCH_ID"
+          database_url CONSUMER_DATABASE_URL "$CONSUMER_PROJECT_ID" "$CONSUMER_BRANCH_ID"
+
+      - name: Apply the consumer project's migrations
+        run: supabase db push --workdir consumer --remote="$CONSUMER_DATABASE_URL" --yes
 
       - name: Apply the migrations to Neon
         run: supabase db push --workdir . --remote="$NEON_DATABASE_URL" --yes
@@ -132,7 +133,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
-          cache-dependency-path: neon/package-lock.json
+          cache-dependency-path: |
+            neon/package-lock.json
+            consumer/package-lock.json
 
       - run: npm ci
 
@@ -145,3 +148,13 @@ jobs:
         run: |
           npx --yes neon@9.6.3 config plan --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID"
           npx --yes neon@9.6.3 deploy --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID" --no-env-pull
+
+      # The ask-anaf function and its schedule (every 15 minutes).
+      - name: Apply consumer/neon.ts
+        working-directory: consumer
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          npm ci
+          npx --yes neon@9.6.3 config plan --project-id "$CONSUMER_PROJECT_ID" --branch "$CONSUMER_BRANCH_ID"
+          npx --yes neon@9.6.3 deploy --project-id "$CONSUMER_PROJECT_ID" --branch "$CONSUMER_BRANCH_ID" --no-env-pull
