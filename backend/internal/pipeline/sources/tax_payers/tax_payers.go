@@ -1,7 +1,7 @@
 // Package tax_payers reads ANAF's taxpayer answers from the consumer project's database and
 // sets on each company its VAT and fiscal status, current CAEN code, postal code and fiscal
 // domicile. It also returns ANAF's addresses of each company for the geocoder. The consumer
-// project asks ANAF itself (consumer/supabase/migrations); Request only queues the companies.
+// project asks ANAF itself (consumer/ask-anaf.ts); Request only queues the companies.
 package tax_payers
 
 import (
@@ -87,7 +87,7 @@ func readRecords(ctx context.Context, consumerDB *sqlx.DB) (map[int32]record, er
 }
 
 // Request queues the companies without a recent enough answer for the consumer project, which
-// asks ANAF about 100 of them a request, about one request a second.
+// asks ANAF about 100 of them a request, about one request a second, 13 minutes of every 15.
 func Request(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Company, options Options) error {
 	cuis := requestedCUIs(companies, options.Limit)
 	var answeredSince *time.Time
@@ -97,7 +97,7 @@ func Request(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Co
 	}
 	var queued, waiting int64
 	err := consumerDB.QueryRowContext(ctx,
-		"select anaf.request_taxpayers($1, coalesce($2::timestamptz, '-infinity')), (select queue_length from pgmq.metrics('anaf_taxpayers'))",
+		"select anaf.request_taxpayers($1, coalesce($2::timestamptz, '-infinity')), (select count(*) from anaf.queue where tries < 5)",
 		cuis, answeredSince).Scan(&queued, &waiting)
 	if err != nil {
 		return err
@@ -120,8 +120,8 @@ func requestedCUIs(companies []repository.Company, limit int) []int64 {
 	return cuis
 }
 
-// answerTime is how long the consumer takes: 100 companies a request, 1.1 s apart, 50 s a minute.
+// answerTime is how long the consumer takes: 100 companies a request, 1.1 s apart, 13 minutes of every 15.
 func answerTime(companyCount int64) time.Duration {
 	requests := (companyCount + 99) / 100
-	return (time.Duration(requests) * 1100 * time.Millisecond * 60 / 50).Round(time.Second)
+	return (time.Duration(requests) * 1100 * time.Millisecond * 15 / 13).Round(time.Second)
 }

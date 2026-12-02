@@ -10,7 +10,7 @@ import (
 
 type Config struct {
 	// BACKEND: "supabase" (the default) or "neon", where the main database and the snapshot
-	// are. The consumer project stays on Supabase.
+	// are. The consumer project is its own Neon project, whatever the backend.
 	Backend             string
 	DatabaseURL         string
 	ConsumerDatabaseURL string // DATABASE_URL_CONSUMER: the project that asks ANAF and keeps its answers

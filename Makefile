@@ -34,7 +34,7 @@ pipeline-snapshot: build-go
 pipeline-all: build-go
 	./bin/pipeline all $(ARGS)
 
-# Queue the companies for the consumer Supabase project, which asks ANAF's taxpayer service
+# Queue the companies for the consumer Neon project, which asks ANAF's taxpayer service
 # about them in the background
 pipeline-anaf: build-go
 	./bin/pipeline anaf $(ARGS)
