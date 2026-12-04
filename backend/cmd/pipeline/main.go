@@ -58,7 +58,7 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	commandFlags := flag.NewFlagSet(command, flag.ExitOnError)
 	pipelineOptions := pipeline.Options{
 		ONRCPath: configuration.ONRCPath, ONRCDumpsDir: configuration.ONRCDumpsDir, FinancialsDir: configuration.FinancialsDir,
-		FirstYear: configuration.FirstYear, OSMPath: configuration.OSMPath,
+		FirstYear: configuration.FirstYear, OSMPath: configuration.OSMPath, OverturePath: configuration.OverturePath,
 		GeocodeReportPath: configuration.GeocodeReportPath, SnapshotPath: configuration.SnapshotPath,
 	}
 	switch {

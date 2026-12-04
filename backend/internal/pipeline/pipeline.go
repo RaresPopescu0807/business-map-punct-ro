@@ -6,7 +6,7 @@
 //	          2. read taxpayer status   ANAF's answers, from the consumer project
 //	                                    (sources/tax_payers/); only with -anaf
 //	          3. load map               OSM's boundaries, streets and houses (sources/osm/),
-//	                                    indexed by UAT (places/)
+//	                                    indexed by UAT (places/), and Overture's places (overture/)
 //	          4. place companies        each company's address on the map, and its address
 //	                                    in each past year (geocode/)
 //	          5. store companies        recreate the companies table with them (../repository)
@@ -25,6 +25,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/overture"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/snapshot"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources"
@@ -38,6 +39,7 @@ type Options struct {
 	FinancialsDir     string // ANAF financial statements, *AN<year>.txt
 	FirstYear         int16  // the first year the map shows; 0 for only the latest
 	OSMPath           string // OpenStreetMap extract of Romania, .osm.pbf
+	OverturePath      string // Overture Maps places of Romania, from `make overture`; left out when missing
 	Taxpayers         tax_payers.Options
 	WithANAF          bool     // -anaf: read ANAF's taxpayer status from the consumer project
 	ConsumerDB        *sqlx.DB // the consumer project's database, for -anaf and `pipeline anaf`
@@ -61,6 +63,7 @@ func Import(repo *repository.Repository, options Options) []Step {
 	var pastYears []repository.CompanyYear
 	var anafAddresses []tax_payers.Addresses
 	var placesIndex *places.Index
+	var overturePlaces overture.Places
 	importSteps := []Step{readCompanies(&companies, &pastYears, options)}
 	if !options.WithANAF {
 		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the consumer project, which `pipeline anaf` fills")
@@ -72,11 +75,14 @@ func Import(repo *repository.Repository, options Options) []Step {
 	}
 	importSteps = append(importSteps,
 		Step{"load map", func(context.Context) (err error) {
-			placesIndex, err = places.Load(options.OSMPath)
+			if placesIndex, err = places.Load(options.OSMPath); err != nil {
+				return err
+			}
+			overturePlaces, err = overture.Load(options.OverturePath)
 			return err
 		}},
 		Step{"place companies", func(context.Context) error {
-			if err := geocode.Locate(placesIndex, companies, anafAddresses, options.GeocodeReportPath); err != nil {
+			if err := geocode.Locate(placesIndex, overturePlaces, companies, anafAddresses, options.GeocodeReportPath); err != nil {
 				return err
 			}
 			geocode.LocateYears(placesIndex, companies, pastYears)

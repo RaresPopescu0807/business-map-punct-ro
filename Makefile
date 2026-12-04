@@ -1,4 +1,4 @@
-.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all pipeline-anaf clean
+.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all pipeline-anaf overture clean
 
 all: build
 
@@ -38,6 +38,12 @@ pipeline-all: build-go
 # about them in the background
 pipeline-anaf: build-go
 	./bin/pipeline anaf $(ARGS)
+
+# Download Overture Maps' places in Romania, which the import moves companies to (needs the DuckDB CLI)
+OVERTURE_RELEASE ?= 2026-11-18.0
+overture:
+	duckdb -cmd "SET VARIABLE release = '$(OVERTURE_RELEASE)'" < backend/internal/pipeline/overture/places.sql > data/overture_places.csv.tmp
+	mv data/overture_places.csv.tmp data/overture_places.csv
 
 clean:
 	rm -rf bin web/dist

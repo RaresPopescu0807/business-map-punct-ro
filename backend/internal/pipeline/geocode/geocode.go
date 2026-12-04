@@ -26,6 +26,7 @@ import (
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode/placement_rules"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/overture"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources/tax_payers"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
@@ -34,8 +35,10 @@ import (
 // Locate places the companies on the map: it sets each one's Lat, Lon, Precision and Place, prints
 // how they were placed, and writes the report to reportPath unless it is "". anafAddresses,
 // nil without ANAF, are tried for the companies the register's address places badly.
-func Locate(index *places.Index, companies []repository.Company, anafAddresses []tax_payers.Addresses, reportPath string) error {
+// overturePlaces, nil without them, are the "overture" rule's.
+func Locate(index *places.Index, overturePlaces overture.Places, companies []repository.Company, anafAddresses []tax_payers.Addresses, reportPath string) error {
 	resolver := newResolver(index)
+	resolver.overturePlaces = overturePlaces
 	outcomes, moves := resolveCompanies(resolver, companies, anafAddresses)
 	outcomes.printSummary()
 	if anafAddresses != nil {
@@ -61,6 +64,11 @@ func resolveCompanies(resolver *resolver, companies []repository.Company, anafAd
 		scatterSeeds[i] = uint64(company.CUI)
 	}
 	placementQueries, unresolvedReasons := resolver.buildQueries(addresses)
+	for i, placementQuery := range placementQueries {
+		if placementQuery != nil {
+			placementQuery.OverturePlaces = resolver.overturePlaces.Named(companies[i].Name)
+		}
+	}
 	placements := resolver.placeQueries(placementQueries, unresolvedReasons, scatterSeeds, highestNumbersOnStreets(placementQueries))
 	sources := make([]Source, len(companies)) // Register
 	var moves alternativeMoves
