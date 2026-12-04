@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCcw, Building2 } from 'lucide-react';
+import { RotateCcw, Building2, PanelLeftClose } from 'lucide-react';
 import { FilterLocation } from './FilterLocation';
 import { FilterCaen } from './FilterCaen';
 import { FilterFinancials } from './FilterFinancials';
@@ -11,6 +11,7 @@ import { OptionButton } from './fields';
 
 interface SidebarProps {
   isOpen: boolean;
+  onClose: () => void;
   filters: FilterState;
   years: number[]; // the years the map shows, oldest first
   year: number | null; // the one it shows
@@ -52,6 +53,7 @@ const MoneyStat: React.FC<{ label: string; amount: number; valueClassName: strin
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
+  onClose,
   filters,
   years,
   year,
@@ -68,12 +70,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   return (
     <aside
-      className={`fixed top-0 left-0 bottom-0 z-40 w-80 sm:w-96 bg-white/95 backdrop-blur-xl border-r border-slate-200/80 shadow-2xl flex flex-col transition-transform duration-300 ease-in-out ${
+      className={`fixed top-0 left-0 bottom-0 z-40 w-80 sm:w-96 max-w-[calc(100vw-3rem)] short:overflow-y-auto overscroll-contain bg-white/95 backdrop-blur-xl border-r border-slate-200/80 shadow-2xl flex flex-col transition-transform duration-300 ease-in-out ${
         isOpen ? 'translate-x-0' : '-translate-x-full'
       }`}
     >
       {/* Header */}
-      <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+      <div className="p-5 short:py-3 border-b border-slate-100 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-brand-600 flex items-center justify-center text-white shadow-md shadow-brand-500/30">
             <Building2 className="w-5 h-5" />
@@ -84,14 +86,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={onResetFilters}
-          title="Resetează filtrele"
-          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-1 text-xs"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset</span>
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onResetFilters}
+            title="Resetează filtrele"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-1 text-xs"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+          <button
+            onClick={onClose}
+            title="Închide panoul de filtre"
+            className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+          >
+            <PanelLeftClose className="w-4.5 h-4.5" />
+          </button>
+        </div>
       </div>
 
       {/* The year the map shows: the companies that filed for it, where they were then */}
@@ -108,7 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       {/* Aggregate Stats Card */}
-      <div className="p-4 bg-slate-50 border-b border-slate-100 space-y-2 text-center">
+      <div className="p-4 short:py-3 bg-slate-50 border-b border-slate-100 space-y-2 text-center">
         <div className="grid grid-cols-3 gap-2">
           <Stat label="Companii" valueClassName="text-slate-900">{totalFilteredCount.toLocaleString('ro-RO')}</Stat>
           <MoneyStat label="Cifră Afaceri" amount={totalTurnoverFiltered} valueClassName="text-brand-600" />
@@ -126,7 +137,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Scrollable Filters */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-6 divide-y divide-slate-100">
+      <div className="flex-1 overflow-y-auto short:flex-none short:overflow-visible p-5 space-y-6 divide-y divide-slate-100">
         <div>
           <FilterLocation
             filters={filters}

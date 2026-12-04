@@ -91,10 +91,19 @@ const SIDEBAR_WIDTH_SM = 384;
 const SM_BREAKPOINT = 640;
 const MIN_VISIBLE_MAP = 320;
 
+// Below this height (a phone held sideways, as the short: variant) the sidebar starts closed.
+const SHORT_HEIGHT = 500;
+
 function sidebarInsetOf(isSidebarOpen: boolean, windowWidth: number): number {
   if (!isSidebarOpen) return 0;
   const width = windowWidth >= SM_BREAKPOINT ? SIDEBAR_WIDTH_SM : SIDEBAR_WIDTH;
   return windowWidth - width >= MIN_VISIBLE_MAP ? width : 0;
+}
+
+// The sidebar starts open where it leaves room for the map: not on phones, where it would
+// cover it.
+function sidebarOpenAtStart(): boolean {
+  return sidebarInsetOf(true, window.innerWidth) > 0 && window.innerHeight > SHORT_HEIGHT;
 }
 
 // The search bar is SEARCH_WIDTH(_SM) wide and centred over the visible map. Where that
@@ -107,7 +116,17 @@ const SEARCH_GAP = 12;
 const CONTROLS_WIDTH = 173;
 const CONTROLS_OFFSET = 16;
 
+// On narrow screens it runs from the sidebar's button (MENU_BUTTON_WIDTH, top left) to the
+// screen's edge, and the map controls go under it.
+const MENU_BUTTON_WIDTH = 44;
+const MENU_BUTTON_GAP = 8;
+
 function searchPlacementOf(windowWidth: number, sidebarInset: number): { centre: number; width: number } {
+  if (windowWidth < SM_BREAKPOINT) {
+    const left = CONTROLS_OFFSET + MENU_BUTTON_WIDTH + MENU_BUTTON_GAP;
+    const width = windowWidth - left - CONTROLS_OFFSET;
+    return { centre: left + width / 2, width };
+  }
   const minLeft = sidebarInset + SEARCH_GAP;
   const maxRight = windowWidth - CONTROLS_OFFSET - CONTROLS_WIDTH - SEARCH_GAP;
   const preferred = windowWidth >= SM_BREAKPOINT ? SEARCH_WIDTH_SM : SEARCH_WIDTH;
@@ -141,7 +160,7 @@ export const App: React.FC = () => {
   const activeFilter = useMemo(() => filterArgs(filters), [filters]);
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
   const [mapTheme, setMapTheme] = useState<MapTheme>('voyager');
-  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(sidebarOpenAtStart);
   const windowWidth = useWindowWidth();
   const sidebarInset = sidebarInsetOf(isSidebarOpen, windowWidth);
   const search = searchPlacementOf(windowWidth, sidebarInset);
@@ -282,6 +301,8 @@ export const App: React.FC = () => {
       if (companies.length > 0) {
         setSelectedCompanies(companies);
         setSelectedCui(company.cui);
+      } else {
+        setNotice(`${company.denumire} nu are date pe hartă`);
       }
     } catch (err) {
       console.error('Search select error:', err);
@@ -323,8 +344,9 @@ export const App: React.FC = () => {
   }, []);
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden select-none bg-slate-900">
-      {/* The map, with the companies' heat and points */}
+    <div className="relative w-screen h-dvh overflow-hidden bg-slate-900">
+      {/* The map, with the companies' heat and points; dragging it selects no text */}
+      <div className="absolute inset-0 select-none">
       <MapContainer
         viewState={viewState}
         onViewStateChange={setViewState}
@@ -337,10 +359,12 @@ export const App: React.FC = () => {
         onPlaceLabelClick={handlePlaceLabelClick}
         loadPreview={loadPreview}
       />
+      </div>
 
-      {/* Floating Search Bar, centred over the part of the map the sidebar leaves visible */}
+      {/* Floating Search Bar, centred over the part of the map the sidebar leaves visible; its
+          results drop over the map controls */}
       <div
-        className="fixed top-4 transform -translate-x-1/2 z-30"
+        className="fixed top-4 transform -translate-x-1/2 z-[35]"
         style={{ left: search.centre, width: search.width }}
       >
         <SearchBar onSelectCompany={handleSearchSelect} />
@@ -359,9 +383,15 @@ export const App: React.FC = () => {
         isSidebarOpen={isSidebarOpen}
       />
 
+      {/* Where the sidebar covers the map (phones), tapping beside it closes it */}
+      {isSidebarOpen && sidebarInset === 0 && (
+        <div className="fixed inset-0 z-40 bg-slate-900/40" onClick={() => setIsSidebarOpen(false)} />
+      )}
+
       {/* Sidebar Drawer */}
       <Sidebar
         isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
         filters={filters}
         years={years}
         year={year}
@@ -401,7 +431,7 @@ export const App: React.FC = () => {
 
       {/* Filter Status Indicator */}
       {notice && !filtering && !loadingYear && (
-        <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-30 px-4 py-2 bg-slate-900/90 backdrop-blur-md rounded-full text-white text-xs font-medium shadow-xl border border-slate-700">
+        <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] text-center px-4 py-2 bg-slate-900/90 backdrop-blur-md rounded-full text-white text-xs font-medium shadow-xl border border-slate-700">
           {notice}
         </div>
       )}

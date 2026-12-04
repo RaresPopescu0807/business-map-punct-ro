@@ -44,6 +44,9 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [showAllList, setShowAllList] = useState<boolean>(false);
   const activeItemRef = useRef<HTMLButtonElement>(null);
+  // Whether the press that ends in a click on the backdrop began there too: a drag that
+  // selects the modal's text and ends outside it does not close it.
+  const pressedOnBackdrop = useRef(false);
 
   useEffect(() => {
     if (companies && companies.length > 0) {
@@ -67,6 +70,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
     if (!companies || companies.length === 0) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Shift+arrows and the like move a text selection.
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'ArrowRight') {
         setCurrentIndex((prev) => wrapIndex(prev, 1, companies.length));
       } else if (e.key === 'ArrowLeft') {
@@ -96,13 +101,16 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
   // No backdrop blur: re-blurring the map's WebGL canvas on every repaint makes it flicker.
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/70 animate-in fade-in duration-150"
-      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6 short:p-2 bg-slate-900/70 animate-in fade-in duration-150"
+      onPointerDown={(e) => {
+        pressedOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && pressedOnBackdrop.current) onClose();
+      }}
     >
-      <div
-        className="relative w-full max-w-2xl max-h-full bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
+      {/* On short screens (a phone sideways) all of it scrolls, not only the details */}
+      <div className="relative w-full max-w-2xl max-h-full bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden short:overflow-y-auto overscroll-contain flex flex-col select-text">
         {/* Click-away layer while the company list is open: dims the details and closes the list */}
         {showAllList && (
           <div
@@ -114,14 +122,14 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         {/* Multi-company Location Switcher Bar, with the company list dropping down over the details */}
         {hasMultiple && (
           <div className="relative z-20 flex-shrink-0">
-            <div className="bg-slate-950 text-white px-4 sm:px-5 py-2.5 flex items-center justify-between border-b border-slate-800 text-xs select-none">
+            <div className="bg-slate-950 text-white px-4 sm:px-5 py-2.5 flex items-center justify-between gap-2 border-b border-slate-800 text-xs">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="flex h-2 w-2 relative flex-shrink-0">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
                 </span>
                 <span className="font-semibold text-slate-200 truncate">
-                  {companies.length} companii la această adresă
+                  {companies.length} companii<span className="hidden sm:inline"> la această adresă</span>
                 </span>
                 <span className="text-slate-400 font-mono text-[11px] tabular-nums whitespace-nowrap">
                   ({currentIndex + 1}/{companies.length})
@@ -187,8 +195,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         )}
 
         {/* Header */}
-        <div className="flex-shrink-0 p-5 sm:p-6 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-start justify-between min-h-[96px]">
-          <div className="space-y-1.5 pr-6 flex-1 min-w-0">
+        <div className="flex-shrink-0 p-4 sm:p-6 short:p-4 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-start justify-between min-h-[96px] short:min-h-0">
+          <div className="space-y-1.5 pr-3 sm:pr-6 flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
               <span className={`px-2.5 py-0.5 text-xs font-bold rounded-full ${
                 isIndependent ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
@@ -209,14 +217,15 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700/50 transition-colors flex-shrink-0"
+            title="Închide"
+            className="-mt-1 -mr-1 p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700/50 transition-colors flex-shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Content with fixed height to prevent vertical jitter; shrinks (and scrolls) on short screens */}
-        <div className="p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto text-slate-700 text-sm overscroll-contain">
+        <div className="p-4 sm:p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto short:h-auto short:flex-none short:overflow-visible text-slate-700 text-sm overscroll-contain">
           {/* Address & Registration */}
           <div className="grid grid-cols-1 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
             {/* Today's seat, also in a past year, when the company may have been elsewhere */}
@@ -261,11 +270,11 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
 
           {/* Financials Section */}
           <div>
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
                 Indicatori Financiari ({company.an_financiar || 2025})
               </span>
-              <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-medium">
+              <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-medium whitespace-nowrap">
                 Bilanț ANAF Validat
               </span>
             </div>
@@ -277,7 +286,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex-shrink-0 px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <div className="flex-shrink-0 px-4 sm:px-6 py-3 sm:py-3.5 short:py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
           <span>Surse: ONRC & ANAF (date publice)</span>
           <button
             onClick={onClose}

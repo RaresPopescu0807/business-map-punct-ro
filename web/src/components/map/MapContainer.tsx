@@ -45,6 +45,8 @@ interface MapContainerProps {
 
 // How long the pointer must rest on a location before its companies are loaded.
 const HOVER_DELAY_MS = 250;
+// Whether there is a pointer that hovers (no on phones and tablets).
+const CAN_HOVER = window.matchMedia('(hover: hover)').matches;
 
 // The map stays on Romania: zooming out stops once the whole country fits the uncovered
 // map with BORDER_MARGIN_PX around it, and panning stops once Romania's border is that far
@@ -306,6 +308,8 @@ export const MapContainer: React.FC<MapContainerProps> = ({
           onViewStateChange(keepOnRomania(evt.viewState, visibleWidth, size.height));
         }}
         onMouseMove={(evt) => {
+          // A tap on a touch screen opens the details at once, without the tooltip.
+          if (!CAN_HOVER) return;
           // A name of a place lies over the companies' points.
           const onLabel = placeLabelAt(evt, placeLayers) !== null;
           setOnPlaceLabel(onLabel);
@@ -397,7 +401,7 @@ export const MapContainer: React.FC<MapContainerProps> = ({
       {/* Legend: the heat's scale while there is heat, and the points' classes. It stands
           clear of the map's credits below it. */}
       <div
-        className={`absolute bottom-9 right-4 z-20 hidden sm:flex items-center gap-4 px-3 py-2 backdrop-blur-md rounded-xl border shadow-lg text-[11px] pointer-events-auto ${
+        className={`absolute bottom-9 right-4 z-20 hidden sm:tall:flex items-center gap-4 px-3 py-2 backdrop-blur-md rounded-xl border shadow-lg text-[11px] pointer-events-auto ${
           isDark ? 'bg-slate-900/90 border-slate-800 text-slate-300' : 'bg-white/90 border-slate-200/80 text-slate-600'
         }`}
       >
