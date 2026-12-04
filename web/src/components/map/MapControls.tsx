@@ -43,14 +43,14 @@ export const MapControls: React.FC<MapControlsProps> = ({
         <button
           onClick={onToggleSidebar}
           title="Deschide panou filtre"
-          className="fixed top-4 left-4 z-30 p-2.5 bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-white transition-all"
+          className="fixed top-4 left-4 z-30 w-11 h-11 flex items-center justify-center bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-slate-200 text-slate-700 hover:text-slate-900 hover:bg-white transition-all"
         >
           <Menu className="w-5 h-5" />
         </button>
       )}
 
-      {/* Floating Control Bar (Top Right) */}
-      <div className="fixed top-4 right-4 z-30 flex flex-col gap-2">
+      {/* Floating Control Bar (Top Right; on phones under the search bar, which takes the top) */}
+      <div className="fixed top-[68px] sm:top-4 right-4 z-30 flex flex-col gap-2">
         {/* Heatmap Toggle */}
         <button
           role="switch"
@@ -83,7 +83,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
               key={theme}
               onClick={() => onMapThemeChange(theme)}
               title={title}
-              className={`flex-1 px-4 py-1.5 rounded-lg transition-all ${
+              className={`flex-1 px-3 sm:px-4 py-1.5 rounded-lg transition-all ${
                 mapTheme === theme ? `${selectedClass} text-white shadow-xs` : UNSELECTED_CLASS
               }`}
             >

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, Loader2, MapPin } from 'lucide-react';
+import { Search, Loader2, MapPin, X } from 'lucide-react';
 import { backend } from '../../lib/backend';
 import { formatRON } from '../../lib/format';
 import type { SearchResult } from '../../lib/types';
@@ -17,95 +17,153 @@ interface SearchBarProps {
 export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The query the results are for: null while there are none to show.
+  const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  // The name of the company picked, which the input then shows: not searched for again.
+  const picked = useRef<string | null>(null);
 
   useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
+    const handleOutside = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleOutside);
+    return () => document.removeEventListener('pointerdown', handleOutside);
   }, []);
 
   useEffect(() => {
-    if (query.trim().length < MIN_QUERY_LENGTH) {
+    const trimmed = query.trim();
+    if (trimmed.length < MIN_QUERY_LENGTH || query === picked.current) {
       setResults([]);
-      setIsOpen(false);
+      setResultsFor(null);
+      setLoading(false);
+      if (query !== picked.current) setIsOpen(false);
       return;
     }
 
+    // A slower answer to an earlier query must not replace this one's.
+    let stale = false;
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        setResults(await backend.searchCompanies(query.trim(), MAX_RESULTS));
+        const found = await backend.searchCompanies(trimmed, MAX_RESULTS);
+        if (stale) return;
+        setResults(found);
+        setResultsFor(trimmed);
+        setFailed(false);
         setIsOpen(true);
       } catch (err) {
         console.error('Search error:', err);
+        if (!stale) {
+          setFailed(true);
+          setIsOpen(true);
+        }
       } finally {
-        setLoading(false);
+        if (!stale) setLoading(false);
       }
     }, SEARCH_DELAY_MS);
 
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
   }, [query]);
+
+  const select = (company: SearchResult) => {
+    picked.current = company.denumire;
+    setQuery(company.denumire);
+    setIsOpen(false);
+    // Hides a phone's keyboard, which would cover the company.
+    inputRef.current?.blur();
+    onSelectCompany(company);
+  };
+
+  const clear = () => {
+    picked.current = null;
+    setQuery('');
+    setFailed(false);
+    inputRef.current?.focus();
+  };
+
+  const showEmpty = !loading && resultsFor !== null && results.length === 0;
 
   return (
     <div ref={containerRef} className="relative w-full">
       <div className="relative">
         <input
+          ref={inputRef}
           type="text"
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onFocus={() => results.length > 0 && setIsOpen(true)}
-          placeholder="Caută companie (nume sau CUI)..."
-          className="w-full pl-10 pr-9 py-2.5 bg-white/95 backdrop-blur-md rounded-xl border border-slate-200 shadow-sm text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-all"
+          onChange={(e) => {
+            picked.current = null;
+            setQuery(e.target.value);
+          }}
+          onFocus={() => (results.length > 0 || showEmpty) && setIsOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && results.length > 0) select(results[0]);
+            else if (e.key === 'Escape') setIsOpen(false);
+          }}
+          placeholder="Caută după nume sau CUI"
+          className="w-full h-11 pl-10 pr-10 bg-white/95 backdrop-blur-md rounded-xl border border-slate-200 shadow-sm text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-all"
         />
-        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-        {loading && (
-          <Loader2 className="w-4 h-4 text-brand-500 absolute right-3.5 top-3.5 animate-spin" />
+        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        {loading ? (
+          <Loader2 className="w-4 h-4 text-brand-500 absolute right-3.5 top-1/2 -translate-y-1/2 animate-spin" />
+        ) : (
+          query && (
+            <button
+              type="button"
+              onClick={clear}
+              title="Șterge căutarea"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )
         )}
       </div>
 
-      {isOpen && results.length > 0 && (
-        <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-100 max-h-80 overflow-y-auto z-50 divide-y divide-slate-100">
-          {results.map((comp) => (
+      {isOpen && (results.length > 0 || showEmpty || failed) && (
+        <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-100 max-h-[min(20rem,calc(100dvh-5rem))] overflow-y-auto overscroll-contain z-50 divide-y divide-slate-100">
+          {failed && <div className="p-3 text-xs text-rose-600">Căutarea nu a reușit. Încearcă din nou.</div>}
+          {!failed && showEmpty && (
+            <div className="p-3 text-xs text-slate-500">Nicio companie găsită pentru „{resultsFor}”</div>
+          )}
+          {!failed && results.map((comp) => (
             <button
               key={comp.cui}
-              onClick={() => {
-                onSelectCompany(comp);
-                setIsOpen(false);
-                setQuery(comp.denumire);
-              }}
-              className="w-full text-left p-3 hover:bg-slate-50 transition-colors flex items-start justify-between gap-3 group"
+              onClick={() => select(comp)}
+              className="w-full text-left p-3 hover:bg-slate-50 transition-colors space-y-0.5 group"
             >
-              <div className="space-y-0.5 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
-                    {comp.forma_juridica}
-                  </span>
-                  <span className="text-xs text-slate-400 font-mono">CUI: {comp.cui}</span>
-                </div>
-                <div className="font-semibold text-slate-900 text-sm truncate group-hover:text-brand-600 transition-colors">
-                  {comp.denumire}
-                </div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <MapPin className="w-3 h-3 text-slate-400" />
-                  <span>{comp.localitate}, Jud. {comp.judet}</span>
-                </div>
-              </div>
-
-              {comp.cifra_afaceri > 0 && (
-                <div className="text-right flex-shrink-0">
-                  <div className="text-xs font-bold text-slate-800">
+              <div className="flex items-center gap-2 whitespace-nowrap">
+                <span className="text-xs font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                  {comp.forma_juridica}
+                </span>
+                <span className="text-xs text-slate-400 font-mono">CUI: {comp.cui}</span>
+                {comp.cifra_afaceri > 0 && (
+                  <span className="ml-auto text-xs font-bold text-slate-800" title="Cifră de afaceri">
                     {formatRON(comp.cifra_afaceri)}
-                  </div>
-                  <div className="text-[10px] text-slate-400">cifră afaceri</div>
-                </div>
-              )}
+                  </span>
+                )}
+              </div>
+              <div className="font-semibold text-slate-900 text-sm truncate group-hover:text-brand-600 transition-colors">
+                {comp.denumire}
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
+                <MapPin className="w-3 h-3 text-slate-400 flex-shrink-0" />
+                <span className="truncate">{comp.localitate}, Jud. {comp.judet}</span>
+              </div>
             </button>
           ))}
         </div>
