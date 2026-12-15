@@ -106,7 +106,7 @@ func (moves alternativeMoves) printSummary() {
 	fmt.Println("    placed better by ANAF's addresses:")
 	for _, source := range []Source{ANAFSeat, FiscalDomicile} {
 		for _, from := range []placement_rules.Precision{placement_rules.Unresolved, placement_rules.LocalityOnly, placement_rules.AreaLevel} {
-			for to := placement_rules.Rooftop; to <= placement_rules.LocalityOnly; to++ {
+			for to := placement_rules.Overture; to <= placement_rules.LocalityOnly; to++ {
 				if count := moves[move{source, from, to}]; count > 0 {
 					fmt.Printf("      %-16s %-10s -> %-12s %8d\n", source, from, to, count)
 				}

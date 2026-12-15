@@ -2,11 +2,14 @@ package geocode
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode/placement_rules"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/overture"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/sources/osm"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
@@ -515,6 +518,47 @@ func TestScatter(t *testing.T) {
 	for _, placement := range placements[3:] {
 		if meters := geo.DistanceMeters(placement.Point, geo.Point{Lat: 46.22, Lon: 25.12}); meters > 300 {
 			t.Errorf("%.0f m from the centre of a village without named streets", meters)
+		}
+	}
+}
+
+// TestOverturePlaces places a company at its Overture place before any rooftop rule,
+// only on its street and in its UAT.
+func TestOverturePlaces(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "places.csv")
+	if err := os.WriteFile(path, []byte(`name,address,lat,lon
+Alfa Dent,Strada Avram Iancu 7,46.7710,23.5840
+Beta Auto,Strada Avram Iancu 9,46.7710,23.5840
+Gama Design,Strada Avram Iancu 7,46.6500,23.5840
+Delta Pizza,Strada Avram Iancu 5,46.7710,23.5840
+Epsilon Print,Strada Mihai Bravu 7,46.7710,23.5840
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	overturePlaces, err := overture.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, number, rule string
+	}{
+		{"ALFA DENT S.R.L.", "7", "overture"},
+		{"BETA AUTO SRL", "7", "overture"},         // another house number on the street
+		{"GAMA DESIGN SRL", "7", "interpolated"},   // in Feleacu, not Cluj-Napoca
+		{"DELTA PIZZA SRL", "5", "overture"},       // Overture comes before OSM
+		{"EPSILON PRINT SRL", "7", "interpolated"}, // another street
+	}
+	var companies []repository.Company
+	for i, test := range tests {
+		companies = append(companies, repository.Company{CUI: int32(i + 1), Name: test.name,
+			County: "Cluj", Locality: "Municipiul Cluj-Napoca", Street: "Str. AVRAM IANCU", StreetNumber: test.number})
+	}
+	resolver := testResolver()
+	resolver.overturePlaces = overturePlaces
+	companyOutcomes, _ := resolveCompanies(resolver, companies, nil)
+	for i, outcome := range companyOutcomes {
+		if outcome.placement.RuleName != tests[i].rule {
+			t.Errorf("%s: %s (%s), want %s", tests[i].name, outcome.placement.RuleName, outcome.placement.Detail, tests[i].rule)
 		}
 	}
 }

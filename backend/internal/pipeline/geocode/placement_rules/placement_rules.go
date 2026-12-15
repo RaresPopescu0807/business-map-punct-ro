@@ -10,6 +10,7 @@ import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/geo"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode/street_match"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/overture"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 )
 
@@ -19,15 +20,16 @@ type Precision int16
 
 const (
 	Unresolved   Precision = 0
-	Rooftop      Precision = 1 // the building with the company's house number or block
-	Interpolated Precision = 2 // between or next to neighbouring house numbers
-	StreetLevel  Precision = 3 // somewhere on the company's street
-	AreaLevel    Precision = 4 // a named district, suburb, industrial zone or resort
-	LocalityOnly Precision = 5 // the centre of the village or small place the register names
+	Overture     Precision = 1 // the company's own Overture place on its street (overture.go)
+	Rooftop      Precision = 2 // the building with the company's house number or block
+	Interpolated Precision = 3 // between or next to neighbouring house numbers
+	StreetLevel  Precision = 4 // somewhere on the company's street
+	AreaLevel    Precision = 5 // a named district, suburb, industrial zone or resort
+	LocalityOnly Precision = 6 // the centre of the village or small place the register names
 )
 
 func (precision Precision) String() string {
-	return []string{"unresolved", "rooftop", "interpolated", "street", "area", "locality"}[precision]
+	return []string{"unresolved", "overture", "rooftop", "interpolated", "street", "area", "locality"}[precision]
 }
 
 // Tuning. Every threshold of the rules is here; those of the street match are in
@@ -68,6 +70,8 @@ type PlacementQuery struct {
 	// MatchedStreet, which a number OSM does not have is placed against
 	// (number_along_street.go).
 	HighestNumberOnStreet int
+	// OverturePlaces are Overture's places of the company's name (overture.go).
+	OverturePlaces []*overture.Place
 }
 
 // Placement is where an address was placed and why.
@@ -85,10 +89,11 @@ type placementRule struct {
 	place     func(placementQuery *PlacementQuery) (geo.Point, string, bool)
 }
 
-// placementLadder lists the rules from most to least precise. The first rule that returns a
-// point inside the company's UAT wins; when none does, the company is left off the map. The
-// last ones are guesses: the centre of the village, or of the place, the register names.
+// placementLadder lists the rules from most to least precise. The first rule that returns a point inside the company's UAT wins; when none does,
+// the company is left off the map. The last ones are guesses: the centre of the village, or
+// of the place, the register names.
 var placementLadder = []placementRule{
+	{"overture", Overture, placeAtOverturePlace},
 	{"house", Rooftop, placeAtHouse},
 	{"street.block", Rooftop, placeAtStreetBlock},
 	{"interpolated", Interpolated, placeInterpolated},

@@ -63,7 +63,7 @@ func LocateYears(index *places.Index, companies []repository.Company, pastYears 
 	for _, year := range slices.Sorted(maps.Keys(movedByYear)) {
 		fmt.Printf("      %d: %d at another place\n", year, movedByYear[year])
 	}
-	for precision := placement_rules.Rooftop; precision <= placement_rules.LocalityOnly; precision++ {
+	for precision := placement_rules.Overture; precision <= placement_rules.LocalityOnly; precision++ {
 		fmt.Printf("      %-12s %8d\n", precision, countByPrecision[precision])
 	}
 	fmt.Printf("      %-12s %8d\n", placement_rules.Unresolved, countByPrecision[placement_rules.Unresolved])

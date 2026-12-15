@@ -10,6 +10,7 @@ year from `FIRST_YEAR` (default 2021) to the latest, from four public sources:
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees, each year |
 | ANAF taxpayer service (optional) | its answers, in the consumer Supabase project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
+| Overture Maps places of Romania (optional) | `data/overture_places.csv` (`OVERTURE_PATH`), from `make overture` | the pins of businesses' own listings |
 
 ```
 pipeline import    [-dry-run] [-report path] [-anaf]   # steps 1-6
@@ -161,13 +162,18 @@ Galați's Drumul de Centură is), and attaches house tags to the street they lie
    names (`areas.go`). A rule only sees features of the company's own UAT, and its point must
    lie inside that UAT.
 
+The precision is stored in `companies.geocode_precision`. `overture` took number 1 when it
+was added, so the levels after it moved down one; the column's migration still lists the
+old numbers.
+
 | Precision | Rules |
 | --- | --- |
-| 1 rooftop | `house` exact house number, on the street or, for an address without one, among the houses OSM numbers in its village without a street; `street.block` the named block next to the street (when names repeat, the one OSM tags with the street, then one tagged with none; OSM blocks are building names, or house numbers "Bl. F2" or just "F2", as house numbers start with their digits); `area.block` the named block within 1 km of the neighbourhood the register names (`DOROBANŢI 2, Bl. F24`) |
-| 2 interpolated | `interpolated` between the nearest houses on the same side; `nearest_house` a neighbour at most 4 numbers away; both among the same houses as `house` |
-| 3 street | `number_along_street` a house number OSM does not have, as far along the street as the number is towards the highest number the register or OSM gives on it; the numbers grow the way the street's OSM houses do, else from the end nearer the centre of the place. `street` the middle of the street, when the register gives no number |
-| 4 area | `area` a named district, industrial zone or resort, when no street has that name, or else the addresses OSM tags with its name, with or without a house number (`Strada Cartier Dorobanți 2`); `area.locality` the suburb, quarter or zone the register names as its locality ("Loc. Danc"), when OSM maps it only as an area |
-| 5 locality | `village.centre` the centre of the village the register names (OSM `place=village` or `hamlet`); `locality.centre`, the best guess left, the centre of the town, town quarter or sector it names, or, when it names none OSM has, of the UAT's seat (the settlement named like the UAT): kilometres off in a city |
+| 1 overture | `overture` the company's own Overture place on its street (see below) |
+| 2 rooftop | `house` exact house number, on the street or, for an address without one, among the houses OSM numbers in its village without a street; `street.block` the named block next to the street (when names repeat, the one OSM tags with the street, then one tagged with none; OSM blocks are building names, or house numbers "Bl. F2" or just "F2", as house numbers start with their digits); `area.block` the named block within 1 km of the neighbourhood the register names (`DOROBANŢI 2, Bl. F24`) |
+| 3 interpolated | `interpolated` between the nearest houses on the same side; `nearest_house` a neighbour at most 4 numbers away; both among the same houses as `house` |
+| 4 street | `number_along_street` a house number OSM does not have, as far along the street as the number is towards the highest number the register or OSM gives on it; the numbers grow the way the street's OSM houses do, else from the end nearer the centre of the place. `street` the middle of the street, when the register gives no number |
+| 5 area | `area` a named district, industrial zone or resort, when no street has that name, or else the addresses OSM tags with its name, with or without a house number (`Strada Cartier Dorobanți 2`); `area.locality` the suburb, quarter or zone the register names as its locality ("Loc. Danc"), when OSM maps it only as an area |
+| 6 locality | `village.centre` the centre of the village the register names (OSM `place=village` or `hamlet`); `locality.centre`, the best guess left, the centre of the town, town quarter or sector it names, or, when it names none OSM has, of the UAT's seat (the settlement named like the UAT): kilometres off in a city |
 | 0 unresolved | the locality is unknown or ambiguous and no street of the county tells it, or OSM has no seat for the UAT: the company is left off the map |
 
 The area and locality rules do not pile their companies on one point: `scatter.go` spreads
@@ -269,6 +275,18 @@ the bit that says so. The step prints how many ANAF seats lie in the register ad
 UAT (all but a few should: they are one address in two notations) and how many companies
 each address moved to a better precision. Without ANAF's addresses every company is placed
 exactly as by the register's address alone.
+
+Before the rooftop rules of the street, the `overture` rule, with a precision
+of its own, looks for the company's own listing among Overture Maps' places (`overture/`, from `make overture`): the
+pin of the business's Facebook or Bing page. Names are compared without the legal form and
+folded (`address.Fold`), so `MARMUR FIT S.R.L.` finds `MarmurFit`, and a name more than 3
+places share is a chain's and left out. A place counts when it lies in the company's UAT
+and its address names the company's street (`address.SamePlace`; house numbers are not
+compared): a business's shop often lies far from its registered seat. Tried on
+companies OSM places by their house, such places lay a median of 19 m from it, 85% within
+100 m. Only today's register addresses look: Overture shows where businesses are now, not
+in past years or at ANAF's other addresses. Overture has no Romanian addresses, only places; without
+`data/overture_places.csv` (`OVERTURE_PATH`) the rule finds nothing.
 
 A past year's address that `address.SamePlace` takes for the same place as today's keeps
 the company's point (`years.go`): older dumps write addresses differently, and placing

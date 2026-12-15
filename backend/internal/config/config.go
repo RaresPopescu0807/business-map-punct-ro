@@ -31,6 +31,7 @@ type Config struct {
 	ONRCDumpsDir  string // the register's yearly dumps, one directory per past year
 	FinancialsDir string // ANAF financial statements, *AN<year>.txt
 	OSMPath       string // OpenStreetMap extract of Romania, .osm.pbf
+	OverturePath  string // Overture Maps places of Romania, from `make overture`
 	FirstYear     int16  // FIRST_YEAR: the first year the map shows, 0 for only the latest
 
 	// Pipeline outputs.
@@ -70,6 +71,7 @@ func LoadConfig() *Config {
 		FirstYear:           int16(firstYear),
 		FinancialsDir:       pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
 		OSMPath:             pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
+		OverturePath:        pathFromEnv("OVERTURE_PATH", "data/overture_places.csv"),
 		SnapshotPath:        pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
 		GeocodeReportPath:   pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
 	}

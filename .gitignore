@@ -8,6 +8,7 @@
 data/raw_data/
 data/nomenclature/
 data/geocode_report.csv
+data/overture_places.csv*
 data/snapshot*.json.gz*
 data/anaf/
 *.csv.gz

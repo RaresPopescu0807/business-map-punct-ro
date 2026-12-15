@@ -3,11 +3,13 @@ package geocode
 import (
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/address"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/geocode/placement_rules"
+	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/overture"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/pipeline/places"
 )
 
 type resolver struct {
-	index *places.Index
+	index          *places.Index
+	overturePlaces overture.Places // of the "overture" rule, for the companies' register addresses
 }
 
 func newResolver(index *places.Index) *resolver {
