@@ -20,8 +20,8 @@ type Precision int16
 
 const (
 	Unresolved   Precision = 0
-	Rooftop      Precision = 1 // the building with the company's house number or block
-	Overture     Precision = 2 // the company's own Overture place at its address (overture.go)
+	Overture     Precision = 1 // the company's own Overture place on its street (overture.go)
+	Rooftop      Precision = 2 // the building with the company's house number or block
 	Interpolated Precision = 3 // between or next to neighbouring house numbers
 	StreetLevel  Precision = 4 // somewhere on the company's street
 	AreaLevel    Precision = 5 // a named district, suburb, industrial zone or resort
@@ -29,7 +29,7 @@ const (
 )
 
 func (precision Precision) String() string {
-	return []string{"unresolved", "rooftop", "overture", "interpolated", "street", "area", "locality"}[precision]
+	return []string{"unresolved", "overture", "rooftop", "interpolated", "street", "area", "locality"}[precision]
 }
 
 // Tuning. Every threshold of the rules is here; those of the street match are in
@@ -89,13 +89,13 @@ type placementRule struct {
 	place     func(placementQuery *PlacementQuery) (geo.Point, string, bool)
 }
 
-// placementLadder lists the rules from most to least precise. The first rule that returns a
-// point inside the company's UAT wins; when none does, the company is left off the map. The
-// last ones are guesses: the centre of the village, or of the place, the register names.
+// placementLadder lists the rules from most to least precise. The first rule that returns a point inside the company's UAT wins; when none does,
+// the company is left off the map. The last ones are guesses: the centre of the village, or
+// of the place, the register names.
 var placementLadder = []placementRule{
+	{"overture", Overture, placeAtOverturePlace},
 	{"house", Rooftop, placeAtHouse},
 	{"street.block", Rooftop, placeAtStreetBlock},
-	{"overture", Overture, placeAtOverturePlace},
 	{"interpolated", Interpolated, placeInterpolated},
 	{"nearest_house", Interpolated, placeAtNearestHouse},
 	{"number_along_street", StreetLevel, placeNumberAlongStreet},

@@ -33,7 +33,7 @@ func (outcomes outcomes) printSummary() {
 	percent := func(companyCount int) float64 { return 100 * float64(companyCount) / float64(len(outcomes)) }
 
 	fmt.Println("    by precision:")
-	for precision := placement_rules.Rooftop; precision <= placement_rules.LocalityOnly; precision++ {
+	for precision := placement_rules.Overture; precision <= placement_rules.LocalityOnly; precision++ {
 		fmt.Printf("      %-12s %8d  %5.1f%%\n", precision, countByPrecision[precision], percent(countByPrecision[precision]))
 	}
 	fmt.Printf("      %-12s %8d  %5.1f%%\n", placement_rules.Unresolved, countByPrecision[placement_rules.Unresolved], percent(countByPrecision[placement_rules.Unresolved]))

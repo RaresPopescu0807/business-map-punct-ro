@@ -522,7 +522,7 @@ func TestScatter(t *testing.T) {
 	}
 }
 
-// TestOverturePlaces places a company at its Overture place when no rooftop rule can,
+// TestOverturePlaces places a company at its Overture place before any rooftop rule,
 // only on its street and in its UAT.
 func TestOverturePlaces(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "places.csv")
@@ -545,7 +545,7 @@ Epsilon Print,Strada Mihai Bravu 7,46.7710,23.5840
 		{"ALFA DENT S.R.L.", "7", "overture"},
 		{"BETA AUTO SRL", "7", "overture"},         // another house number on the street
 		{"GAMA DESIGN SRL", "7", "interpolated"},   // in Feleacu, not Cluj-Napoca
-		{"DELTA PIZZA SRL", "5", "house"},          // OSM has the house
+		{"DELTA PIZZA SRL", "5", "overture"},       // Overture comes before OSM
 		{"EPSILON PRINT SRL", "7", "interpolated"}, // another street
 	}
 	var companies []repository.Company

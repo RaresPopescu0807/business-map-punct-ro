@@ -162,14 +162,14 @@ Galați's Drumul de Centură is), and attaches house tags to the street they lie
    names (`areas.go`). A rule only sees features of the company's own UAT, and its point must
    lie inside that UAT.
 
-The precision is stored in `companies.geocode_precision`. `overture` took number 2 when it
+The precision is stored in `companies.geocode_precision`. `overture` took number 1 when it
 was added, so the levels after it moved down one; the column's migration still lists the
 old numbers.
 
 | Precision | Rules |
 | --- | --- |
-| 1 rooftop | `house` exact house number, on the street or, for an address without one, among the houses OSM numbers in its village without a street; `street.block` the named block next to the street (when names repeat, the one OSM tags with the street, then one tagged with none; OSM blocks are building names, or house numbers "Bl. F2" or just "F2", as house numbers start with their digits); `area.block` the named block within 1 km of the neighbourhood the register names (`DOROBANŢI 2, Bl. F24`) |
-| 2 overture | `overture` the company's own Overture place on its street, tried after `house` and `street.block` (see below) |
+| 1 overture | `overture` the company's own Overture place on its street (see below) |
+| 2 rooftop | `house` exact house number, on the street or, for an address without one, among the houses OSM numbers in its village without a street; `street.block` the named block next to the street (when names repeat, the one OSM tags with the street, then one tagged with none; OSM blocks are building names, or house numbers "Bl. F2" or just "F2", as house numbers start with their digits); `area.block` the named block within 1 km of the neighbourhood the register names (`DOROBANŢI 2, Bl. F24`) |
 | 3 interpolated | `interpolated` between the nearest houses on the same side; `nearest_house` a neighbour at most 4 numbers away; both among the same houses as `house` |
 | 4 street | `number_along_street` a house number OSM does not have, as far along the street as the number is towards the highest number the register or OSM gives on it; the numbers grow the way the street's OSM houses do, else from the end nearer the centre of the place. `street` the middle of the street, when the register gives no number |
 | 5 area | `area` a named district, industrial zone or resort, when no street has that name, or else the addresses OSM tags with its name, with or without a house number (`Strada Cartier Dorobanți 2`); `area.locality` the suburb, quarter or zone the register names as its locality ("Loc. Danc"), when OSM maps it only as an area |
@@ -276,7 +276,7 @@ UAT (all but a few should: they are one address in two notations) and how many c
 each address moved to a better precision. Without ANAF's addresses every company is placed
 exactly as by the register's address alone.
 
-When no rooftop rule of the street finds the address, the `overture` rule, with a precision
+Before the rooftop rules of the street, the `overture` rule, with a precision
 of its own, looks for the company's own listing among Overture Maps' places (`overture/`, from `make overture`): the
 pin of the business's Facebook or Bing page. Names are compared without the legal form and
 folded (`address.Fold`), so `MARMUR FIT S.R.L.` finds `MarmurFit`, and a name more than 3
