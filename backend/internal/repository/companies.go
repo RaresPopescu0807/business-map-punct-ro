@@ -15,9 +15,10 @@ import (
 	"github.com/jmoiron/sqlx/reflectx"
 )
 
-// public.companies holds every company the map shows, in any of its years. The import
-// recreates it once a year (see RecreateCompanies); the map's points and filters read each
-// year from private.company_filters (company_filters.go).
+// public.companies, in the companies project, holds every company the map shows, in any of
+// its years. The import recreates it once a year (see RecreateCompanies); the map's points
+// and filters read each year from the map project's private.company_filters
+// (company_filters.go).
 
 // Company is one companies row: the company from the register and its latest financial
 // statement, and where the geocoder placed it. Each field's db tag names its column; a
@@ -31,13 +32,6 @@ type Company struct {
 	CAEN             string `db:"caen_code,null"`
 	County           string `db:"judet"`
 	Locality         string `db:"localitate"`
-	Street           string `db:"strada"`
-	StreetNumber     string `db:"numar_strada"`
-	Block            string `db:"bloc"`
-	Staircase        string `db:"scara"`
-	Floor            string `db:"etaj"`
-	Apartment        string `db:"apartament"`
-	PostalCode       string `db:"cod_postal"`
 	Sector           int16  `db:"sector,null"`
 	FullAddress      string `db:"adresa_completa"`
 	FinancialYear    int16  `db:"an_financiar"`
@@ -60,6 +54,12 @@ type Company struct {
 
 	VATPeriods []DateRange `db:"-"` // ANAF's VAT registrations, for the VAT of past years
 	Place      Place       `db:"-"` // set by the geocoder
+
+	// The rest of the register address, for the geocoder; only FullAddress is stored.
+	Street       string `db:"-"`
+	StreetNumber string `db:"-"`
+	Block        string `db:"-"`
+	PostalCode   string `db:"-"`
 }
 
 // DateRange runs from From to To (YYYY-MM-DD); To is "" while it lasts.
@@ -119,13 +119,13 @@ func columnValues[T any](columnFields []*reflectx.FieldInfo, row *T) []any {
 // row by row, and emptying the table frees its space at once. While it loads, the web app's
 // search and company details, which read the table, find nothing.
 func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Company) error {
-	fmt.Printf("    database size before: %s\n", repo.databaseSize(ctx))
+	fmt.Printf("    database size before: %s\n", databaseSize(ctx, repo.companiesDB))
 	err := repo.withoutCompanyIndexes(ctx, func() error {
-		if _, err := repo.db.ExecContext(ctx, "TRUNCATE "+repo.companiesTable); err != nil {
+		if _, err := repo.companiesDB.ExecContext(ctx, "TRUNCATE "+repo.companiesTable); err != nil {
 			return fmt.Errorf("empty %s: %w", repo.companiesTable, err)
 		}
 		loadStarted := time.Now()
-		connection, err := repo.db.Conn(ctx)
+		connection, err := repo.companiesDB.Conn(ctx)
 		if err != nil {
 			return err
 		}
@@ -140,10 +140,10 @@ func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Compa
 	if err != nil {
 		return err
 	}
-	if _, err := repo.db.ExecContext(ctx, "ANALYZE "+repo.companiesTable); err != nil {
+	if _, err := repo.companiesDB.ExecContext(ctx, "ANALYZE "+repo.companiesTable); err != nil {
 		return fmt.Errorf("analyze %s: %w", repo.companiesTable, err)
 	}
-	fmt.Printf("    database size after: %s\n", repo.databaseSize(ctx))
+	fmt.Printf("    database size after: %s\n", databaseSize(ctx, repo.companiesDB))
 	return nil
 }
 
@@ -169,7 +169,7 @@ func copyRows[T any](ctx context.Context, repo *Repository, connection *sql.Conn
 // the fields Schema, Name and Definition match the query's column aliases.
 func (repo *Repository) withoutCompanyIndexes(ctx context.Context, whileIndexesDropped func() error) (err error) {
 	var secondaryIndexes []struct{ Schema, Name, Definition string }
-	err = repo.db.SelectContext(ctx, &secondaryIndexes, `
+	err = repo.companiesDB.SelectContext(ctx, &secondaryIndexes, `
 		SELECT n.nspname AS schema, i.relname AS name, pg_get_indexdef(i.oid) AS definition
 		FROM pg_index x
 		JOIN pg_class i ON i.oid = x.indexrelid
@@ -190,7 +190,7 @@ func (repo *Repository) withoutCompanyIndexes(ctx context.Context, whileIndexesD
 		for _, index := range secondaryIndexes {
 			rebuildStarted := time.Now()
 			createStatement := strings.Replace(index.Definition, " INDEX ", " INDEX IF NOT EXISTS ", 1)
-			if _, rebuildErr := repo.db.ExecContext(ctx, createStatement); rebuildErr != nil {
+			if _, rebuildErr := repo.companiesDB.ExecContext(ctx, createStatement); rebuildErr != nil {
 				err = errors.Join(err, fmt.Errorf("recreate index %s: %w", index.Name, rebuildErr))
 				return
 			}
@@ -198,7 +198,7 @@ func (repo *Repository) withoutCompanyIndexes(ctx context.Context, whileIndexesD
 		}
 	}()
 	for _, index := range secondaryIndexes {
-		if _, err := repo.db.ExecContext(ctx, "DROP INDEX IF EXISTS "+pgx.Identifier{index.Schema, index.Name}.Sanitize()); err != nil {
+		if _, err := repo.companiesDB.ExecContext(ctx, "DROP INDEX IF EXISTS "+pgx.Identifier{index.Schema, index.Name}.Sanitize()); err != nil {
 			return fmt.Errorf("drop index %s: %w", index.Name, err)
 		}
 	}

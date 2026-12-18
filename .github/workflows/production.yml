@@ -1,10 +1,11 @@
 # Runs on every push to main (a merged pull request): tests the code, applies the migrations
-# of the two Neon projects (the map, and the consumer that asks ANAF), refreshes the map's Data
-# API schema cache, then applies neon/neon.ts and consumer/neon.ts. Vercel builds the web app from the same push and puts it live only
+# of the three Neon projects (the map, the companies, and the consumer that asks ANAF),
+# refreshes the map's and the companies' Data API schema caches, then applies neon/neon.ts,
+# companies/neon.ts and consumer/neon.ts. Vercel builds the web app from the same push and puts it live only
 # after the "test" and "production" jobs pass (Vercel Deployment Checks).
-# Migrations are applied only here. One applied by hand must also be recorded in
-# supabase_migrations.schema_migrations, or the job fails on it. Data reloads
-# (make pipeline-all with BACKEND=neon) stay manual.
+# Migrations are applied only here, by backend/cmd/migrate, from each project's migrations
+# folder; one applied by hand must also be recorded in its migrations.applied. Data reloads
+# (make pipeline-all) stay manual.
 name: Production
 
 on:
@@ -25,6 +26,9 @@ env:
   NEON_PROJECT_ID: billowing-union-71641885
   NEON_BRANCH_ID: br-aged-tree-bac9a4ww # the production branch
   NEON_DATABASE: neondb
+  # The companies project "Business Map Companies" (companies/)
+  COMPANIES_PROJECT_ID: green-hat-91127838
+  COMPANIES_BRANCH_ID: br-falling-truth-bgymai66 # its production branch
   # The consumer project "Business Map ANAF" (consumer/)
   CONSUMER_PROJECT_ID: orange-violet-76018258
   CONSUMER_BRANCH_ID: br-autumn-thunder-bgx3hom9 # its production branch
@@ -82,9 +86,14 @@ jobs:
             exit 1
           fi
 
-      - uses: supabase/setup-cli@v3
+      - uses: actions/setup-go@v6
         with:
-          version: 3.2.0
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build the migration runner
+        working-directory: backend
+        run: go build -o "$RUNNER_TEMP/migrate" ./cmd/migrate
 
       - name: Get the Neon database URLs
         env:
@@ -92,31 +101,43 @@ jobs:
         run: |
           # database_url <env name> <project id> <branch id>
           database_url() {
-            uri=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
+            url=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
               "$NEON_API/projects/$2/connection_uri?branch_id=$3&database_name=$NEON_DATABASE&role_name=neondb_owner&pooled=false" \
               | jq -er .uri)
-            # The Supabase CLI would send channel_binding to Postgres as an unknown setting.
-            url=$(sed -E 's/([?&])channel_binding=[^&]*&?/\1/; s/[?&]$//' <<< "$uri")
             echo "::add-mask::$(sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#' <<< "$url")"
             echo "::add-mask::$url"
             echo "$1=$url" >> "$GITHUB_ENV"
           }
           database_url NEON_DATABASE_URL "$NEON_PROJECT_ID" "$NEON_BRANCH_ID"
-          database_url CONSUMER_DATABASE_URL "$CONSUMER_PROJECT_ID" "$CONSUMER_BRANCH_ID"
+          database_url COMPANIES_DATABASE_URL "$COMPANIES_PROJECT_ID" "$COMPANIES_BRANCH_ID"
+          database_url CONSUMER_DATABASE_URL "$CONSUMER_PROJECT_ID" "$CONSUMER_BRANCH_ID" \
+            || echo "::warning::No URL for the consumer project; its migrations are skipped"
 
+      - name: Apply the companies project's migrations
+        run: DATABASE_URL="$COMPANIES_DATABASE_URL" "$RUNNER_TEMP/migrate" companies/migrations
+
+      - name: Apply the map project's migrations
+        run: DATABASE_URL="$NEON_DATABASE_URL" "$RUNNER_TEMP/migrate" neon/migrations
+
+      # The Free plan suspends the consumer project for the rest of the month once it goes over
+      # its data transfer, so its steps never hold back the map and the web app: a failure shows
+      # as a warning on the run.
       - name: Apply the consumer project's migrations
-        run: supabase db push --workdir consumer --remote="$CONSUMER_DATABASE_URL" --yes
+        continue-on-error: true
+        run: DATABASE_URL="$CONSUMER_DATABASE_URL" "$RUNNER_TEMP/migrate" consumer/migrations
 
-      - name: Apply the migrations to Neon
-        run: supabase db push --workdir . --remote="$NEON_DATABASE_URL" --yes
-
-      - name: Refresh the Data API schema cache
+      - name: Refresh the Data API schema caches
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: |
-          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -X PATCH \
-            -H "Authorization: Bearer $NEON_API_KEY" -H "Content-Type: application/json" -d '{}' \
-            "$NEON_API/projects/$NEON_PROJECT_ID/branches/$NEON_BRANCH_ID/data-api/$NEON_DATABASE"
+          # refresh <project id> <branch id>
+          refresh() {
+            curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -X PATCH \
+              -H "Authorization: Bearer $NEON_API_KEY" -H "Content-Type: application/json" -d '{}' \
+              "$NEON_API/projects/$1/branches/$2/data-api/$NEON_DATABASE"
+          }
+          refresh "$NEON_PROJECT_ID" "$NEON_BRANCH_ID"
+          refresh "$COMPANIES_PROJECT_ID" "$COMPANIES_BRANCH_ID"
 
   neon-config:
     needs: production
@@ -135,6 +156,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             neon/package-lock.json
+            companies/package-lock.json
             consumer/package-lock.json
 
       - run: npm ci
@@ -149,8 +171,20 @@ jobs:
           npx --yes neon@9.6.3 config plan --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID"
           npx --yes neon@9.6.3 deploy --project-id "$NEON_PROJECT_ID" --branch "$NEON_BRANCH_ID" --no-env-pull
 
-      # The ask-anaf function and its schedule (every 15 minutes).
+      # The companies project's Data API and Neon Auth.
+      - name: Apply companies/neon.ts
+        working-directory: companies
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          npm ci
+          npx --yes neon@9.6.3 config plan --project-id "$COMPANIES_PROJECT_ID" --branch "$COMPANIES_BRANCH_ID"
+          npx --yes neon@9.6.3 deploy --project-id "$COMPANIES_PROJECT_ID" --branch "$COMPANIES_BRANCH_ID" --no-env-pull
+
+      # The ask-anaf function and its schedule (every 15 minutes). Non-blocking, as the
+      # consumer's migrations are.
       - name: Apply consumer/neon.ts
+        continue-on-error: true
         working-directory: consumer
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}

@@ -156,7 +156,7 @@ export const App: React.FC = () => {
   const [years, setYears] = useState<number[]>([]);
   const [year, setYear] = useState<number | null>(null);
   const snapshotCache = useRef(new Map<number, LocationSet>());
-  // The filter as Supabase function arguments, null when nothing is filtered.
+  // The filter as database function arguments, null when nothing is filtered.
   const activeFilter = useMemo(() => filterArgs(filters), [filters]);
   const [showHeatmap, setShowHeatmap] = useState<boolean>(true);
   const [mapTheme, setMapTheme] = useState<MapTheme>('voyager');

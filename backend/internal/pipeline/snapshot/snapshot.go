@@ -92,7 +92,7 @@ func Publish(ctx context.Context, repo *repository.Repository, snapshotPath stri
 		return fmt.Errorf("the filter copy is empty: run the import first")
 	}
 	if storage == nil {
-		fmt.Println("    not uploaded: no storage is set (SUPABASE_SECRET_KEY, or with BACKEND=neon the AWS_* variables of neon/.env)")
+		fmt.Println("    not uploaded: no storage is set (the AWS_* variables of neon/.env)")
 	}
 	latestYear := years[len(years)-1]
 	for _, year := range years {

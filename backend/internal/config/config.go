@@ -9,18 +9,12 @@ import (
 )
 
 type Config struct {
-	// BACKEND: "supabase" (the default) or "neon", where the main database and the snapshot
-	// are. The consumer project is its own Neon project, whatever the backend.
-	Backend             string
-	DatabaseURL         string
-	ConsumerDatabaseURL string // DATABASE_URL_CONSUMER: the project that asks ANAF and keeps its answers
+	DatabaseURL          string // DATABASE_URL_UNPOOLED of neon/.env: the map project
+	CompaniesDatabaseURL string // DATABASE_URL_COMPANIES: the project with the companies table
+	ConsumerDatabaseURL  string // DATABASE_URL_CONSUMER: the project that asks ANAF and keeps its answers
 
-	// Supabase project the snapshot is uploaded to (Storage); without a secret key the
-	// snapshot is only written to SnapshotPath.
-	SupabaseURL       string
-	SupabaseSecretKey string // SUPABASE_SECRET_KEY, or the legacy SUPABASE_SERVICE_ROLE_KEY
-
-	// Neon's S3-compatible object storage, from neon/.env.
+	// Neon's S3-compatible object storage, from neon/.env; without a key the snapshot is
+	// only written to SnapshotPath.
 	S3Endpoint        string
 	S3Region          string
 	S3AccessKeyID     string
@@ -40,40 +34,33 @@ type Config struct {
 }
 
 // LoadConfig reads the configuration from the environment, after loading the nearest .env
-// file (see resolvePath for where it is looked for), and neon/.env when BACKEND is neon.
-// A variable already set is never replaced, so the root .env's DATABASE_URL stays Supabase's.
+// and neon/.env files (see resolvePath for where they are looked for). A variable already
+// set is never replaced.
 func LoadConfig() *Config {
 	loadEnvFile(".env")
-	backend := getEnvOrDefault("BACKEND", "supabase")
-	databaseURL := os.Getenv("DATABASE_URL")
-	if backend == "neon" {
-		loadEnvFile("neon/.env")
-		// The direct connection: the pipeline sets session settings, which Neon's pooler drops.
-		databaseURL = os.Getenv("DATABASE_URL_UNPOOLED")
-	}
+	loadEnvFile("neon/.env")
 	firstYear, err := strconv.Atoi(getEnvOrDefault("FIRST_YEAR", "2021"))
 	if err != nil {
 		panic("FIRST_YEAR: " + err.Error())
 	}
 
 	return &Config{
-		Backend:             backend,
-		DatabaseURL:         databaseURL,
-		ConsumerDatabaseURL: os.Getenv("DATABASE_URL_CONSUMER"),
-		SupabaseURL:         os.Getenv("SUPABASE_URL"),
-		SupabaseSecretKey:   getEnvOrDefault("SUPABASE_SECRET_KEY", os.Getenv("SUPABASE_SERVICE_ROLE_KEY")),
-		S3Endpoint:          os.Getenv("AWS_ENDPOINT_URL_S3"),
-		S3Region:            os.Getenv("AWS_REGION"),
-		S3AccessKeyID:       os.Getenv("AWS_ACCESS_KEY_ID"),
-		S3SecretAccessKey:   os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		ONRCPath:            pathFromEnv("ONRC_PATH", "data/raw_data/11_2026/od_firme.csv"),
-		ONRCDumpsDir:        pathFromEnv("ONRC_DUMPS_DIR", "data/raw_data/onrc"),
-		FirstYear:           int16(firstYear),
-		FinancialsDir:       pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
-		OSMPath:             pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
-		OverturePath:        pathFromEnv("OVERTURE_PATH", "data/overture_places.csv"),
-		SnapshotPath:        pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
-		GeocodeReportPath:   pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
+		// The direct connection: the pipeline sets session settings, which Neon's pooler drops.
+		DatabaseURL:          os.Getenv("DATABASE_URL_UNPOOLED"),
+		CompaniesDatabaseURL: os.Getenv("DATABASE_URL_COMPANIES"),
+		ConsumerDatabaseURL:  os.Getenv("DATABASE_URL_CONSUMER"),
+		S3Endpoint:           os.Getenv("AWS_ENDPOINT_URL_S3"),
+		S3Region:             os.Getenv("AWS_REGION"),
+		S3AccessKeyID:        os.Getenv("AWS_ACCESS_KEY_ID"),
+		S3SecretAccessKey:    os.Getenv("AWS_SECRET_ACCESS_KEY"),
+		ONRCPath:             pathFromEnv("ONRC_PATH", "data/raw_data/11_2026/od_firme.csv"),
+		ONRCDumpsDir:         pathFromEnv("ONRC_DUMPS_DIR", "data/raw_data/onrc"),
+		FirstYear:            int16(firstYear),
+		FinancialsDir:        pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
+		OSMPath:              pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
+		OverturePath:         pathFromEnv("OVERTURE_PATH", "data/overture_places.csv"),
+		SnapshotPath:         pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
+		GeocodeReportPath:    pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
 	}
 }
 

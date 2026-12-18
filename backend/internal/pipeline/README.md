@@ -1,14 +1,15 @@
 # Ingestion pipeline
 
-The pipeline fills `public.companies`, the web app's filters and a map snapshot for each
-year from `FIRST_YEAR` (default 2021) to the latest, from four public sources:
+The pipeline fills `public.companies` (in the companies Neon project, `DATABASE_URL_COMPANIES`),
+the web app's filters and a map snapshot (in the map project) for each year from `FIRST_YEAR`
+(default 2021) to the latest, from four public sources:
 
 | Source | File (default path, env override) | Used for |
 | --- | --- | --- |
 | ONRC trade register | `data/raw_data/11_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
 | ONRC yearly dumps, one per past year | `data/raw_data/onrc/<year>/*cu_sediu*.csv` (`ONRC_DUMPS_DIR`) | address and state at the end of the year |
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees, each year |
-| ANAF taxpayer service (optional) | its answers, in the consumer Supabase project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
+| ANAF taxpayer service (optional) | its answers, in the consumer Neon project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 | Overture Maps places of Romania (optional) | `data/overture_places.csv` (`OVERTURE_PATH`), from `make overture` | the pins of businesses' own listings |
 
@@ -21,9 +22,10 @@ pipeline anaf      [-anaf-limit n] [-anaf-max-age d]   # step 1, then queues the
 
 `make pipeline-import ARGS=-dry-run` runs a command through the Makefile. `-dry-run`
 runs steps 1-4, placing every company and writing the report without a database
-(`DATABASE_URL` is not needed), and `all -dry-run` stops there too.
+(`DATABASE_URL_UNPOOLED` of `neon/.env` and `DATABASE_URL_COMPANIES` are not needed), and `all -dry-run` stops there
+too. `snapshot` needs only the map project.
 
-Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the consumer Supabase
+Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the consumer Neon
 project; the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is the
 producer: it queues the companies of every year without an answer, and returns at once. The consumer
 project asks ANAF about them in the background, nearly four hours for every company (see
@@ -42,7 +44,7 @@ yet is stored without status too, and the step says how to queue it.
 | 2 | read taxpayer status | `sources/tax_payers/` | sets ANAF's status, current CAEN code, postal code and fiscal domicile on each company (optional) |
 | 3 | load map | `places/` | reads the OSM extract (`sources/osm/`) and indexes it by UAT and settlement |
 | 4 | place companies | `geocode/` | places every company from its register address, then the badly placed ones from ANAF's, then each past year |
-| 5 | store companies | `../repository` | recreates `public.companies` with them |
+| 5 | store companies | `../repository` | recreates the companies project's `public.companies` with them |
 | 6 | store filters | `../repository` | recreates the web app's copy of the filter columns, a row per company and year |
 | 7 | publish snapshots | `snapshot/` | writes each year's locations and uploads them |
 
@@ -55,11 +57,21 @@ The sources change once a year, so the pipeline recreates everything from them e
 time. The steps never touch the database themselves: `../repository` holds every
 statement, one file per table, on a `sqlx.DB` over the pgx driver. The companies tests
 run on a temporary copy of the table, on a single connection that drops it when it
-closes.
+closes; they need `DATABASE_URL_COMPANIES`.
 
-The pipeline is the only backend: the web app loads the snapshot from Supabase Storage
-and reads everything else (search, company details, filter) directly from Supabase,
-through the functions in `supabase/migrations`.
+The pipeline is the only backend. The data lives in two Neon projects, so that each has room
+under the Free plan's 1 GB: the map project (`neon/migrations`) keeps the filter copy,
+the places and the snapshots, and the companies project (`companies/migrations`)
+the companies' register details. The web app loads the snapshot from the map project's
+storage and calls the functions of both through their Data APIs: the map, the filters, the
+places and the history charts on the map project, the search bar on the companies project.
+A popup asks the map project for the companies at the point (`businesses_at_location`) and
+then the companies project for their details (`company_details`).
+
+Each Neon project's tables and functions are in its migrations folder (`neon/migrations`,
+`companies/migrations`, `consumer/migrations`), applied on merge by `backend/cmd/migrate`,
+which records them in the project's `migrations.applied`. To try them on a scratch database:
+`DATABASE_URL=<scratch url> go run ./cmd/migrate ../neon/migrations` from `backend/`.
 
 ### 1. Read companies
 
@@ -92,17 +104,18 @@ step 6 sets a past year's VAT on 31 December.
 
 #### ANAF consumer project
 
-A second Supabase project asks ANAF's taxpayer service (`PlatitorTvaRest` v9, public,
-without authentication), all in SQL (`consumer/supabase/migrations/`):
+A separate Neon project asks ANAF's taxpayer service (`PlatitorTvaRest` v9, public,
+without authentication): its tables and functions are in `consumer/migrations/`,
+the Neon Function that asks in `consumer/ask-anaf.ts`.
 
-- `anaf.request_taxpayers(cuis, answered_since)`, the producer, puts on the pgmq queue
-  `anaf_taxpayers` the CUIs with no answer since `answered_since` and not already queued.
-- `anaf.ask_anaf()`, the consumer, run by pg_cron every minute for 50 s, asks about 100
-  queued CUIs per request, at least 1.1 s apart, as ANAF allows one a second. A request
-  that fails, times out, or comes back as anything but ANAF's answer about exactly those
-  CUIs (its firewall answers with an HTML page at times) ends the run; its CUIs are tried
-  again 5 minutes later, and after five tries are archived in `pgmq.a_anaf_taxpayers`
-  until the next `pipeline anaf` queues them again.
+- `anaf.request_taxpayers(cuis, answered_since)`, the producer, puts in the queue table
+  `anaf.queue` the CUIs with no answer since `answered_since` and not already queued.
+- the `ask-anaf` function, the consumer, run every 15 minutes for up to 13 (`consumer/neon.ts`),
+  asks about 100 queued CUIs per request, at least 1.1 s apart, as ANAF allows one a second.
+  A request that fails, times out, or comes back as anything but ANAF's answer about exactly
+  those CUIs (its firewall answers with an HTML page at times) ends the run; its CUIs are
+  tried again 5 minutes later, and after five tries wait until the next `pipeline anaf`
+  queues them again.
 - `anaf.answers` keeps each answer whole, one row per request, so a later feature needs
   no new fetch; `anaf.taxpayers` shows the newest answer about each CUI. An answer is
   deleted once every CUI in it has a newer one: ANAF's answer already dates the VAT
@@ -300,7 +313,7 @@ prefixed with it, `anaf_seat.house`).
 
 ### 5. Store companies
 
-`../repository/companies.go` empties the companies table and bulk-loads it, with the
+`../repository/companies.go` empties the companies project's companies table and bulk-loads it, with the
 secondary indexes dropped during the load and rebuilt after. While it loads (a few
 minutes), the web app's search and company details find nothing. ANAF's status is written
 by this load, never by an `UPDATE`, which would write a second copy of the table.
@@ -322,9 +335,8 @@ the map agrees with the filters, and writes them, their count and the sidebar to
 (about 2 MB a year) next to `SNAPSHOT_PATH` (default `data/snapshot.json.gz`): the latest
 year at that path, each past year with the year in its name (`snapshot-2024.json.gz`).
 Each lists the years, for the web app's year selector. It uploads them to the public
-`snapshots` bucket in Supabase Storage, with `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or
-the legacy `SUPABASE_SERVICE_ROLE_KEY`), or with `BACKEND=neon` to Neon's; without them
-it only writes the files. The web app downloads the latest from the bucket's public URL,
+`snapshots` bucket in the map project's Neon object storage, with the `AWS_*` variables of
+`neon/.env`; without them it only writes the files. The web app downloads the latest from the bucket's public URL,
 or from `VITE_SNAPSHOT_URL` when that is set, and a past year's next to it.
 
 ## Activity codes
@@ -334,7 +346,7 @@ are midway between CAEN Rev.2 and Rev.3, and neither the statements nor ANAF say
 revision a code is in; 505 numbers are in both, a few of them for different activities
 (4781 is food sold at stalls in Rev.2, car retail in Rev.3). So nothing is converted or
 guessed: `public.caen_codes` holds both revisions as published, one row per code and
-revision (`version` 2 or 3, from `supabase/migrations/20260928000002_seed_caen_codes.sql`
+revision (`version` 2 or 3, from `neon/migrations/20260928000002_seed_caen_codes.sql`
 and `20261112000001_caen_rev3.sql`), and a code is looked up in each on its own. The web
 app filters sections by the revision chosen (a section letter means another thing in
 each), classes and divisions by number, and shows the code's name in each revision that

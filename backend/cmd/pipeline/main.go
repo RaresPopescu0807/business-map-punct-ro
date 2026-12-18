@@ -3,8 +3,8 @@
 //	pipeline import    read the ONRC register, its yearly dumps and ANAF financial statements
 //	                   from FIRST_YEAR on (and, with -anaf, ANAF's taxpayer status from the
 //	                   consumer project), place the companies on the map from their address
-//	                   in each year and OpenStreetMap, and recreate the companies table and
-//	                   the web app's filters
+//	                   in each year and OpenStreetMap, and recreate the companies table (in
+//	                   the companies project) and the web app's filters (in the map project)
 //	pipeline snapshot  rebuild the map snapshot of each year and upload them to storage
 //	pipeline all       import and snapshot in sequence
 //	pipeline anaf      queue the companies for the consumer project, which asks ANAF about them
@@ -20,6 +20,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/jmoiron/sqlx"
 
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/config"
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/db"
@@ -61,14 +63,11 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 		FirstYear: configuration.FirstYear, OSMPath: configuration.OSMPath, OverturePath: configuration.OverturePath,
 		GeocodeReportPath: configuration.GeocodeReportPath, SnapshotPath: configuration.SnapshotPath,
 	}
-	switch {
-	case configuration.Backend == "neon" && configuration.S3AccessKeyID != "":
+	if configuration.S3AccessKeyID != "" {
 		pipelineOptions.SnapshotStorage = snapshot.S3Storage{
 			Endpoint: configuration.S3Endpoint, Region: configuration.S3Region,
 			AccessKeyID: configuration.S3AccessKeyID, SecretAccessKey: configuration.S3SecretAccessKey,
 		}
-	case configuration.Backend != "neon" && configuration.SupabaseSecretKey != "":
-		pipelineOptions.SnapshotStorage = snapshot.SupabaseStorage{ProjectURL: configuration.SupabaseURL, SecretKey: configuration.SupabaseSecretKey}
 	}
 	switch command {
 	case "import", "all":
@@ -107,19 +106,27 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 		fmt.Println("dry run: nothing written")
 		return nil
 	}
-	if configuration.DatabaseURL == "" && configuration.Backend == "neon" {
-		return fmt.Errorf("DATABASE_URL_UNPOOLED is not set in neon/.env")
-	}
 	if configuration.DatabaseURL == "" {
-		return fmt.Errorf("DATABASE_URL is not set")
+		return fmt.Errorf("DATABASE_URL_UNPOOLED is not set in neon/.env")
 	}
 	database, err := db.Open(ctx, configuration.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
+	// The snapshot reads only the map project.
+	var companiesDB *sqlx.DB
+	if command != "snapshot" {
+		if configuration.CompaniesDatabaseURL == "" {
+			return fmt.Errorf("DATABASE_URL_COMPANIES is not set")
+		}
+		if companiesDB, err = db.Open(ctx, configuration.CompaniesDatabaseURL); err != nil {
+			return err
+		}
+		defer companiesDB.Close()
+	}
 
-	repo := repository.New(database)
+	repo := repository.New(database, companiesDB)
 	// Build only this command's steps: Import prints what it leaves out.
 	var steps []pipeline.Step
 	switch command {

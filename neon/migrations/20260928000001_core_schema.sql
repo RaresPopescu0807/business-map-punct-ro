@@ -222,14 +222,6 @@ BEGIN
 END;
 $$;
 
--- Supabase's API roles; skipped on a database without them, such as Neon.
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-    GRANT EXECUTE ON FUNCTION public.businesses_at_location(BIGINT, DOUBLE PRECISION, DOUBLE PRECISION) TO anon, authenticated, service_role;
-  END IF;
-END $$;
-
 -- Fast prefix & trigram company search RPC
 CREATE OR REPLACE FUNCTION public.search_companies(
     p_query TEXT,
@@ -295,10 +287,3 @@ BEGIN
 END;
 $$;
 
--- Supabase's API roles; skipped on a database without them, such as Neon.
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-    GRANT EXECUTE ON FUNCTION public.search_companies(TEXT, INT) TO anon, authenticated, service_role;
-  END IF;
-END $$;
