@@ -34,14 +34,13 @@ pipeline-snapshot: build-go
 pipeline-all: build-go
 	./bin/pipeline all $(ARGS)
 
-# Queue each company in its consumer Neon project (shard), which asks ANAF about it every hour
+# Queue each company in its consumer Neon project (shard), which asks ANAF about it every 15 minutes
 pipeline-anaf: build-go
 	./bin/pipeline anaf $(ARGS)
 
-# Start one shard's ask-anaf run now, besides its hourly one, which asks ANAF until its queue is
-# empty or 13 minutes pass: make anaf-ask SHARD=2. Reads ASK_ANAF_KEY and ASK_ANAF_URL_<shard>
-# from the root .env. ANAF allows one request a second, and the shards run at :00, :15 and :30:
-# start it between :45 and :59, or while the schedules have nothing to ask.
+# Start one shard's ask-anaf run now, which asks ANAF until its queue is empty or 13 minutes
+# pass: make anaf-ask SHARD=2. Reads ASK_ANAF_KEY and ASK_ANAF_URL_<shard> from the root .env.
+# A shard runs one at a time: this answers busy while its scheduled run is asking.
 anaf-ask:
 	@case "$(SHARD)" in 1|2|3) ;; *) echo "usage: make anaf-ask SHARD=1|2|3"; exit 2;; esac
 	@env_value() { grep -E "^$$1=" .env | tail -1 | cut -d= -f2- | tr -d "\"'"; }; \

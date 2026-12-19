@@ -1,8 +1,8 @@
 // Asks ANAF's taxpayer service about the queued CUIs (anaf.queue, filled by `pipeline anaf`),
 // 100 a request and 1.1 s apart since ANAF allows one a second, and keeps the answers in
-// anaf.taxpayers. Run every hour by the ask-anaf schedule in neon.ts, the shards 15 minutes
-// apart, or by hand (make anaf-ask SHARD=n); each run works for up to 13 minutes. A failed
-// batch is asked again 5 minutes later, at most five times (see the migrations).
+// anaf.taxpayers. Run every 15 minutes by the ask-anaf schedule in neon.ts, or by hand
+// (make anaf-ask SHARD=n); each run works for up to 13 minutes. A failed batch is asked again
+// 5 minutes later, at most five times (see the migrations).
 import pg from "pg";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
