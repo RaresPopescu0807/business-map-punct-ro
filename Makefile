@@ -1,4 +1,4 @@
-.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all pipeline-anaf overture clean
+.PHONY: all build build-go build-web dev-web test pipeline-import pipeline-snapshot pipeline-all pipeline-anaf anaf-ask overture clean
 
 all: build
 
@@ -34,10 +34,20 @@ pipeline-snapshot: build-go
 pipeline-all: build-go
 	./bin/pipeline all $(ARGS)
 
-# Queue the companies for the consumer Neon project, which asks ANAF's taxpayer service
-# about them in the background
+# Queue each company in its consumer Neon project (shard), for anaf-ask
 pipeline-anaf: build-go
 	./bin/pipeline anaf $(ARGS)
+
+# Start one shard's ask-anaf run, which asks ANAF until its queue is empty or 13 minutes pass:
+# make anaf-ask SHARD=2. Reads ASK_ANAF_KEY and ASK_ANAF_URL_<shard> from the root .env.
+# Only one shard at a time: ANAF allows one request a second.
+anaf-ask:
+	@case "$(SHARD)" in 1|2|3) ;; *) echo "usage: make anaf-ask SHARD=1|2|3"; exit 2;; esac
+	@env_value() { grep -E "^$$1=" .env | tail -1 | cut -d= -f2- | tr -d "\"'"; }; \
+	url=$$(env_value ASK_ANAF_URL_$(SHARD)); key=$$(env_value ASK_ANAF_KEY); \
+	if [ -z "$$url" ] || [ -z "$$key" ]; then echo "set ASK_ANAF_KEY and ASK_ANAF_URL_$(SHARD) in .env"; exit 2; fi; \
+	echo "shard $(SHARD): asking ANAF for up to 13 minutes..."; \
+	printf 'Authorization: Bearer %s\n' "$$key" | curl -fsS --max-time 900 -X POST -H @- "$$url" && echo
 
 # Download Overture Maps' places in Romania, which the import moves companies to (needs the DuckDB CLI)
 OVERTURE_RELEASE ?= 2026-11-18.0

@@ -6,18 +6,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jmoiron/sqlx"
+
 	"github.com/RaresPopescu0807/business-map-punct-ro/internal/repository"
 )
 
-// recordOf returns the fixture's record with changes (see setField).
-func recordOf(t *testing.T, changes map[string]any) record {
-	t.Helper()
-	taxpayer := fixtureTaxpayer(t)
-	for path, value := range changes {
-		setField(taxpayer, path, value)
-	}
-	decoded := decodeTaxpayer(t, taxpayer)
-	return newRecord(&decoded)
+// recordOf returns the record of the fixture's row with changes.
+func recordOf(changes ...func(*taxpayerRow)) record {
+	return newRecord(ptr(fixtureRow(changes...)))
 }
 
 func TestApply(t *testing.T) {
@@ -37,23 +33,24 @@ func TestApply(t *testing.T) {
 	}{
 		{"no record: as without ANAF", nil, registerCompany, 0, "", "4743", "3400", "", 0},
 		{"not found: only the day asked", &record{checkedOn: "2026-11-12"}, registerCompany, 0, "2026-11-12", "4743", "3400", "", 0},
-		{"found, the domicile in another sector", ptr(recordOf(t, nil)), registerCompany, vatPayer, "2026-11-12", "4754", "3400", domicileLine, 2},
+		{"found, the domicile in another sector", ptr(recordOf()), registerCompany, vatPayer, "2026-11-12", "4754", "3400", domicileLine, 2},
 		{"a six-digit postal code of ANAF's fills an old one",
-			ptr(recordOf(t, map[string]any{"adresa_sediu_social.scod_Postal": "060787"})), registerCompany,
+			ptr(recordOf(func(row *taxpayerRow) { row.SeatPostcode = "060787" })), registerCompany,
 			vatPayer, "2026-11-12", "4754", "060787", domicileLine, 2},
 		{"the register's six-digit postal code stays",
-			ptr(recordOf(t, map[string]any{"adresa_sediu_social.scod_Postal": "060787"})),
+			ptr(recordOf(func(row *taxpayerRow) { row.SeatPostcode = "060787" })),
 			repository.Company{CUI: 14399840, CAEN: "4743", PostalCode: "021001"},
 			vatPayer, "2026-11-12", "4754", "021001", domicileLine, 2},
-		{"a code ANAF dropped the zero of", ptr(recordOf(t, map[string]any{"date_generale.cod_CAEN": "111"})), registerCompany,
+		{"a code ANAF dropped the zero of", ptr(recordOf(func(row *taxpayerRow) { row.CAEN = "111" })), registerCompany,
 			vatPayer, "2026-11-12", "0111", "3400", domicileLine, 2},
-		{"no code: the statement's stays", ptr(recordOf(t, map[string]any{"date_generale.cod_CAEN": nil})), registerCompany,
+		{"no code: the statement's stays", ptr(recordOf(func(row *taxpayerRow) { row.CAEN = "" })), registerCompany,
 			vatPayer, "2026-11-12", "4743", "3400", domicileLine, 2},
 		{"the domicile is the seat",
-			ptr(recordOf(t, map[string]any{"adresa_domiciliu_fiscal.ddenumire_Localitate": "Sector 6 Mun. Bucureşti",
-				"adresa_domiciliu_fiscal.ddenumire_Strada": "Sos. Virtutii", "adresa_domiciliu_fiscal.dnumar_Strada": "148"})),
+			ptr(recordOf(func(row *taxpayerRow) {
+				row.DomicileLocality, row.DomicileStreet, row.DomicileNumber = "Sector 6 Mun. Bucureşti", "Sos. Virtutii", "148"
+			})),
 			registerCompany, vatPayer, "2026-11-12", "4754", "3400", "", 1},
-		{"no domicile", ptr(recordOf(t, map[string]any{"adresa_domiciliu_fiscal.ddenumire_Localitate": ""})), registerCompany,
+		{"no domicile", ptr(recordOf(func(row *taxpayerRow) { row.DomicileLocality = "" })), registerCompany,
 			vatPayer, "2026-11-12", "4754", "3400", "", 1},
 	}
 	for _, tt := range tests {
@@ -92,26 +89,33 @@ func TestApply(t *testing.T) {
 func ptr[T any](value T) *T { return &value }
 
 // TestDomicilesOfTheSample checks that one address spelled two ways is not stored as a
-// fiscal domicile; it is skipped without data/raw_data/anaf_sample.
+// fiscal domicile; it needs data/raw_data/anaf_sample and ANAF_TEST_DATABASE_URL.
 func TestDomicilesOfTheSample(t *testing.T) {
 	directory := sampleDir(t)
-	records := map[int32]record{}
-	batchPaths, _ := filepath.Glob(filepath.Join(directory, "batch_*.json"))
-	for _, batchPath := range batchPaths {
-		var batch struct {
-			Found    []taxpayerJSON
-			NotFound []number
-		}
-		readJSON(t, batchPath, &batch)
-		addRecords(records, batch.Found)
+	shard := testShard(t)
+	answerPaths, _ := filepath.Glob(filepath.Join(directory, "batch_*.json"))
+	for _, answerPath := range answerPaths {
+		saveSampleAnswer(t, shard, readFile(t, answerPath))
 	}
-	var largest []taxpayerJSON
-	readJSON(t, filepath.Join(directory, "top1000_found.json"), &largest)
-	addRecords(records, largest)
+	// The largest companies, as a list of found taxpayers.
+	var largest []json.RawMessage
+	if err := json.Unmarshal(readFile(t, filepath.Join(directory, "top1000_found.json")), &largest); err != nil {
+		t.Fatal(err)
+	}
+	for start := 0; start < len(largest); start += 100 {
+		found, _ := json.Marshal(largest[start:min(start+100, len(largest))])
+		saveSampleAnswer(t, shard, []byte(`{"found":`+string(found)+`,"notFound":[]}`))
+	}
 
+	records := map[int32]record{}
+	if err := readRecords(t.Context(), shard, records); err != nil {
+		t.Fatal(err)
+	}
 	var companies []repository.Company
-	for cui := range records {
-		companies = append(companies, repository.Company{CUI: cui})
+	for cui, cuiRecord := range records {
+		if cuiRecord.found() {
+			companies = append(companies, repository.Company{CUI: cui})
+		}
 	}
 	apply(companies, records)
 	domiciles := 0
@@ -122,23 +126,34 @@ func TestDomicilesOfTheSample(t *testing.T) {
 	}
 	// About 1% really differ.
 	if share := 100 * float64(domiciles) / float64(len(companies)); share < 0.5 || share > 3 {
-		t.Errorf("a fiscal domicile stored for %.2f%% of the companies, want 0.5%% to 3%%", share)
+		t.Errorf("a fiscal domicile stored for %.2f%% of the %d companies, want 0.5%% to 3%%", share, len(companies))
 	}
 }
 
-func addRecords(records map[int32]record, found []taxpayerJSON) {
-	for i := range found {
-		records[int32(found[i].General.CUI)] = newRecord(&found[i])
+// saveSampleAnswer keeps an answer about the CUIs it names.
+func saveSampleAnswer(t *testing.T, shard *sqlx.Tx, answer []byte) {
+	t.Helper()
+	var about struct {
+		Found []struct {
+			General struct{ CUI int64 } `json:"date_generale"`
+		}
+		NotFound []int64
 	}
+	if err := json.Unmarshal(answer, &about); err != nil {
+		t.Fatal(err)
+	}
+	cuis := about.NotFound
+	for _, found := range about.Found {
+		cuis = append(cuis, found.General.CUI)
+	}
+	saveAnswer(t, shard, cuis, answer)
 }
 
-func readJSON(t *testing.T, path string, value any) {
+func readFile(t *testing.T, path string) []byte {
 	t.Helper()
 	contents, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(contents, value); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
+	return contents
 }

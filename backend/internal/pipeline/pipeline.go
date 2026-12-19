@@ -3,7 +3,7 @@
 //
 //	import    1. read companies         the register, its yearly dumps and the financial
 //	                                    statements (sources/)
-//	          2. read taxpayer status   ANAF's answers, from the consumer project
+//	          2. read taxpayer status   ANAF's answers, from the three consumer shards
 //	                                    (sources/tax_payers/); only with -anaf
 //	          3. load map               OSM's boundaries, streets and houses (sources/osm/),
 //	                                    indexed by UAT (places/), and Overture's places (overture/)
@@ -14,8 +14,8 @@
 //	          6. store filters          the map project's copy of the filter columns, a row
 //	                                    per company and year (../repository)
 //	snapshot  7. publish snapshots      each year's locations, written and uploaded (snapshot/)
-//	anaf      1. read companies, 2. queue those without an answer for the consumer
-//	          project, which asks ANAF about them (nearly four hours the first time)
+//	anaf      1. read companies, 2. queue those without an answer, each in its consumer
+//	          shard, which asks ANAF about them when started by hand (make anaf-ask SHARD=n)
 package pipeline
 
 import (
@@ -42,9 +42,9 @@ type Options struct {
 	OSMPath           string // OpenStreetMap extract of Romania, .osm.pbf
 	OverturePath      string // Overture Maps places of Romania, from `make overture`; left out when missing
 	Taxpayers         tax_payers.Options
-	WithANAF          bool     // -anaf: read ANAF's taxpayer status from the consumer project
-	ConsumerDB        *sqlx.DB // the consumer project's database, for -anaf and `pipeline anaf`
-	GeocodeReportPath string   // per-company geocoding report, "" for none
+	WithANAF          bool       // -anaf: read ANAF's taxpayer status from the consumer shards
+	ConsumerDBs       []*sqlx.DB // the consumer shards' databases, a company's at cui % 3, for -anaf and `pipeline anaf`
+	GeocodeReportPath string     // per-company geocoding report, "" for none
 	SnapshotPath      string
 	SnapshotStorage   snapshot.Storage // nil: the snapshot is only written to SnapshotPath
 	DryRun            bool             // place the companies and report, without a database (the repository may be nil)
@@ -67,10 +67,10 @@ func Import(repo *repository.Repository, options Options) []Step {
 	var overturePlaces overture.Places
 	importSteps := []Step{readCompanies(&companies, &pastYears, options)}
 	if !options.WithANAF {
-		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the consumer project, which `pipeline anaf` fills")
+		fmt.Println("ANAF's taxpayer status is left out: -anaf reads it from the consumer shards, which `pipeline anaf` fills")
 	} else {
 		importSteps = append(importSteps, Step{"read taxpayer status", func(ctx context.Context) (err error) {
-			anafAddresses, err = tax_payers.Read(ctx, options.ConsumerDB, companies)
+			anafAddresses, err = tax_payers.Read(ctx, options.ConsumerDBs, companies)
 			return err
 		}})
 	}
@@ -103,13 +103,13 @@ func Import(repo *repository.Repository, options Options) []Step {
 	)
 }
 
-// Taxpayers returns the steps of `pipeline anaf`, which need only the consumer project.
+// Taxpayers returns the steps of `pipeline anaf`, which need only the consumer shards.
 func Taxpayers(options Options) []Step {
 	var companies []repository.Company
 	return []Step{
 		readCompanies(&companies, nil, options),
 		{"queue for ANAF", func(ctx context.Context) error {
-			return tax_payers.Request(ctx, options.ConsumerDB, companies, options.Taxpayers)
+			return tax_payers.Request(ctx, options.ConsumerDBs, companies, options.Taxpayers)
 		}},
 	}
 }

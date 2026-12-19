@@ -11,7 +11,9 @@ import (
 type Config struct {
 	DatabaseURL          string // DATABASE_URL_UNPOOLED of neon/.env: the map project
 	CompaniesDatabaseURL string // DATABASE_URL_COMPANIES: the project with the companies table
-	ConsumerDatabaseURL  string // DATABASE_URL_CONSUMER: the project that asks ANAF and keeps its answers
+	// DATABASE_URL_CONSUMER_1 to _3: the consumer projects (shards) that ask ANAF and keep its
+	// answers; a company's is the (cui % 3 + 1)th.
+	ConsumerDatabaseURLs []string
 
 	// Neon's S3-compatible object storage, from neon/.env; without a key the snapshot is
 	// only written to SnapshotPath.
@@ -48,19 +50,21 @@ func LoadConfig() *Config {
 		// The direct connection: the pipeline sets session settings, which Neon's pooler drops.
 		DatabaseURL:          os.Getenv("DATABASE_URL_UNPOOLED"),
 		CompaniesDatabaseURL: os.Getenv("DATABASE_URL_COMPANIES"),
-		ConsumerDatabaseURL:  os.Getenv("DATABASE_URL_CONSUMER"),
-		S3Endpoint:           os.Getenv("AWS_ENDPOINT_URL_S3"),
-		S3Region:             os.Getenv("AWS_REGION"),
-		S3AccessKeyID:        os.Getenv("AWS_ACCESS_KEY_ID"),
-		S3SecretAccessKey:    os.Getenv("AWS_SECRET_ACCESS_KEY"),
-		ONRCPath:             pathFromEnv("ONRC_PATH", "data/raw_data/11_2026/od_firme.csv"),
-		ONRCDumpsDir:         pathFromEnv("ONRC_DUMPS_DIR", "data/raw_data/onrc"),
-		FirstYear:            int16(firstYear),
-		FinancialsDir:        pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
-		OSMPath:              pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
-		OverturePath:         pathFromEnv("OVERTURE_PATH", "data/overture_places.csv"),
-		SnapshotPath:         pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
-		GeocodeReportPath:    pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
+		ConsumerDatabaseURLs: []string{
+			os.Getenv("DATABASE_URL_CONSUMER_1"), os.Getenv("DATABASE_URL_CONSUMER_2"), os.Getenv("DATABASE_URL_CONSUMER_3"),
+		},
+		S3Endpoint:        os.Getenv("AWS_ENDPOINT_URL_S3"),
+		S3Region:          os.Getenv("AWS_REGION"),
+		S3AccessKeyID:     os.Getenv("AWS_ACCESS_KEY_ID"),
+		S3SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+		ONRCPath:          pathFromEnv("ONRC_PATH", "data/raw_data/11_2026/od_firme.csv"),
+		ONRCDumpsDir:      pathFromEnv("ONRC_DUMPS_DIR", "data/raw_data/onrc"),
+		FirstYear:         int16(firstYear),
+		FinancialsDir:     pathFromEnv("FINANCIALS_DIR", "data/raw_data/financials"),
+		OSMPath:           pathFromEnv("OSM_PATH", "data/romania-latest.osm.pbf"),
+		OverturePath:      pathFromEnv("OVERTURE_PATH", "data/overture_places.csv"),
+		SnapshotPath:      pathFromEnv("SNAPSHOT_PATH", "data/snapshot.json.gz"),
+		GeocodeReportPath: pathFromEnv("GEOCODE_REPORT_PATH", "data/geocode_report.csv"),
 	}
 }
 
