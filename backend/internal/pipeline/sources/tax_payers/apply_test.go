@@ -86,6 +86,18 @@ func TestApply(t *testing.T) {
 	}
 }
 
+// TestApplyDates gives a company ANAF's dates, for its state in past years.
+func TestApplyDates(t *testing.T) {
+	cuiRecord := recordOf(func(row *taxpayerRow) {
+		row.InactiveFrom, row.VATOnCollectionFrom, row.EFacturaFrom = "2023-05-10", "2022-01-01", "2022-07-01"
+	})
+	companies := []repository.Company{{CUI: 14399840}}
+	apply(companies, map[int32]record{14399840: cuiRecord})
+	if got := companies[0]; got.Inactive.From != "2023-05-10" || got.VATOnCollection.From != "2022-01-01" || got.EFacturaSince != "2022-07-01" {
+		t.Errorf("company %+v", got)
+	}
+}
+
 func ptr[T any](value T) *T { return &value }
 
 // TestDomicilesOfTheSample checks that one address spelled two ways is not stored as a

@@ -1,7 +1,8 @@
 // Package repository is the pipeline's access to the databases, with one file per table
-// it uses: the companies project's companies table (companies.go), and the map project's
-// filter copy (company_filters.go). The web app reads them directly, through the functions
-// in companies/migrations and neon/migrations, so nothing here serves it.
+// it uses: the companies project's companies table (companies.go) and past names and seats
+// (company_years.go), and the map project's filter copy (company_filters.go). The web app
+// reads them directly, through the functions in companies/migrations and neon/migrations,
+// so nothing here serves it.
 package repository
 
 import (
@@ -13,11 +14,12 @@ import (
 type Repository struct {
 	db             *sqlx.DB // the map project's database
 	companiesDB    *sqlx.DB // the companies project's database
-	companiesTable string   // table name; tests use a temporary copy
+	companiesTable string   // table names; tests use temporary copies
+	yearsTable     string
 }
 
 func New(mapDB, companiesDB *sqlx.DB) *Repository {
-	return &Repository{db: mapDB, companiesDB: companiesDB, companiesTable: "public.companies"}
+	return &Repository{db: mapDB, companiesDB: companiesDB, companiesTable: "public.companies", yearsTable: "public.company_years"}
 }
 
 // inTransaction runs transactionBody in a transaction, committed when it succeeds.

@@ -1,6 +1,6 @@
 // Package tax_payers reads ANAF's taxpayer answers from the three consumer projects (shards)
-// and sets on each company its VAT and fiscal status, current CAEN code, postal code and fiscal
-// domicile. It also returns ANAF's addresses of each company for the geocoder. The shards ask
+// and sets on each company its VAT and fiscal status and the dates they changed, current CAEN
+// code, postal code and fiscal domicile. It also returns ANAF's addresses of each company for the geocoder. The shards ask
 // ANAF themselves (consumer/ask-anaf.ts); Request only queues each company in its shard.
 package tax_payers
 
@@ -59,6 +59,11 @@ const taxpayersQuery = `
 	  coalesce(cod_caen, '') cod_caen, coalesce(forma_de_proprietate, '') forma_de_proprietate,
 	  coalesce(scp_tva, false) scp_tva, coalesce(status_tva_incasare, false) status_tva_incasare,
 	  coalesce(status_inactivi, false) status_inactivi, coalesce(status_ro_e_factura, false) status_ro_e_factura,
+	  coalesce(to_char(data_inactivare, 'YYYY-MM-DD'), '') data_inactivare,
+	  coalesce(to_char(data_reactivare, 'YYYY-MM-DD'), '') data_reactivare,
+	  coalesce(to_char(data_inreg_reg_ro_e_factura, 'YYYY-MM-DD'), '') data_inreg_reg_ro_e_factura,
+	  coalesce(to_char(data_inceput_tva_inc, 'YYYY-MM-DD'), '') data_inceput_tva_inc,
+	  coalesce(to_char(data_sfarsit_tva_inc, 'YYYY-MM-DD'), '') data_sfarsit_tva_inc,
 	  coalesce(sdenumire_judet, '') sdenumire_judet, coalesce(sdenumire_localitate, '') sdenumire_localitate,
 	  coalesce(sdenumire_strada, '') sdenumire_strada, coalesce(snumar_strada, '') snumar_strada,
 	  coalesce(scod_postal, '') scod_postal,

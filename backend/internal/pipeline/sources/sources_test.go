@@ -177,3 +177,58 @@ func TestCompanySector(t *testing.T) {
 		}
 	}
 }
+
+// TestCompanyYearAddress formats a past year's address only when the dump writes it
+// otherwise than today's register.
+func TestCompanyYearAddress(t *testing.T) {
+	today := onrcRegistration{CUI: 1, County: "Cluj", Locality: "Municipiul Cluj-Napoca", Street: "Str. A", StreetNumber: "1"}
+	if got := newCompanyYear(today, today, financialStatement{}, 2022).FullAddress; got != "" {
+		t.Errorf("today's address = %q, want none", got)
+	}
+	moved := today
+	moved.Street, moved.Apartment = "Str. B", "4"
+	if got, want := newCompanyYear(today, moved, financialStatement{}, 2022).FullAddress, "Str. B, Nr. 1, Ap. 4, Municipiul Cluj-Napoca, Jud. Cluj"; got != want {
+		t.Errorf("another address = %q, want %q", got, want)
+	}
+	moved.Apartment = "mansard\xc4" // a character cut in half
+	if got, want := newCompanyYear(today, moved, financialStatement{}, 2022).FullAddress, "Str. B, Nr. 1, Ap. mansard, Municipiul Cluj-Napoca, Jud. Cluj"; got != want {
+		t.Errorf("a cut character = %q, want %q", got, want)
+	}
+}
+
+// TestCompanyYearNameAndCAEN keeps a past year's name only when it is another than today's,
+// and the year's CAEN code.
+func TestCompanyYearNameAndCAEN(t *testing.T) {
+	today := onrcRegistration{CUI: 1, Name: "GEOTOM SIGTECH S.R.L."}
+	for name, want := range map[string]string{
+		"GEOTOM SIGTECH  SRL":           "",
+		"S.C. GEOTOM SIGTECH S.R.L.-D.": "",
+		"GEOTOM SIGTECH SA":             "",
+		"GEOTOM SIGTECH":                "",
+		"GEOTOM SIG TECH SRL":           "", // spaces are punctuation too
+		"GEOTOM SRL":                    "GEOTOM SRL",
+		"MARIN-COBZAC IRINA PERSOANĂ FIZICĂ AUTORIZATĂ": "MARIN-COBZAC IRINA PERSOANĂ FIZICĂ AUTORIZATĂ",
+	} {
+		registration := today
+		registration.Name = name
+		if got := newCompanyYear(today, registration, financialStatement{}, 2022).Name; got != want {
+			t.Errorf("%q: name %q, want %q", name, got, want)
+		}
+	}
+	if got := newCompanyYear(today, today, financialStatement{CAEN: "4711"}, 2022).CAEN; got != "4711" {
+		t.Errorf("CAEN %q, want the statement's", got)
+	}
+}
+
+func TestNameKey(t *testing.T) {
+	for name, want := range map[string]string{
+		"VARTOLOMEI MIHAIL ÎNTREPRINDERE INDIVIDUALĂ": "vartolomeimihail",
+		"ORZINED CONS SRL-D":                          "orzinedcons",
+		"SC ALFA-BETA S.R.L.":                         "alfabeta",
+		"SOCIETATE PE ACTIUNI":                        "",
+	} {
+		if got := nameKey(name); got != want {
+			t.Errorf("nameKey(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

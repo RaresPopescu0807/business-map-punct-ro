@@ -30,6 +30,7 @@ func apply(companies []repository.Company, records map[int32]record) []Addresses
 		stats.count(cuiRecord)
 		company.ANAFFlags = cuiRecord.flags
 		company.VATPeriods = cuiRecord.vatPeriods
+		company.Inactive, company.VATOnCollection, company.EFacturaSince = cuiRecord.inactive, cuiRecord.vatOnCollection, cuiRecord.eFacturaSince
 
 		if anafCAEN := sources.FormatCAEN(cuiRecord.caen); anafCAEN != "" {
 			stats.caenTaken++

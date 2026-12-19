@@ -7,9 +7,9 @@ the web app's filters and a map snapshot (in the map project) for each year from
 | Source | File (default path, env override) | Used for |
 | --- | --- | --- |
 | ONRC trade register | `data/raw_data/11_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
-| ONRC yearly dumps, one per past year | `data/raw_data/onrc/<year>/*cu_sediu*.csv` (`ONRC_DUMPS_DIR`) | address and state at the end of the year |
+| ONRC yearly dumps, one per past year | `data/raw_data/onrc/<year>/*cu_sediu*.csv` (`ONRC_DUMPS_DIR`) | name, address and state at the end of the year |
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees, each year |
-| ANAF taxpayer service (optional) | its answers, in the three consumer Neon projects (`DATABASE_URL_CONSUMER_1` to `_3`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
+| ANAF taxpayer service (optional) | its answers, in the three consumer Neon projects (`DATABASE_URL_CONSUMER_1` to `_3`) | VAT and fiscal status and when they changed, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 | Overture Maps places of Romania (optional) | `data/overture_places.csv` (`OVERTURE_PATH`), from `make overture` | the pins of businesses' own listings |
 
@@ -42,11 +42,11 @@ yet is stored without status too, and the step says how to queue it.
 | # | Step | Package | Does |
 | --- | --- | --- | --- |
 | 1 | read companies | `sources/` | joins the register with each year's financial statements, and the yearly dumps |
-| 2 | read taxpayer status | `sources/tax_payers/` | sets ANAF's status, current CAEN code, postal code and fiscal domicile on each company (optional) |
+| 2 | read taxpayer status | `sources/tax_payers/` | sets ANAF's status and its dates, current CAEN code, postal code and fiscal domicile on each company (optional) |
 | 3 | load map | `places/` | reads the OSM extract (`sources/osm/`) and indexes it by UAT and settlement |
 | 4 | place companies | `geocode/` | places every company from its register address, then the badly placed ones from ANAF's, then each past year |
-| 5 | store companies | `../repository` | recreates the companies project's `public.companies` with them |
-| 6 | store filters | `../repository` | recreates the web app's copy of the filter columns, a row per company and year |
+| 5 | store companies | `../repository` | recreates the companies project's `public.companies` with them, and `public.company_years` with their past names and seats |
+| 6 | store filters | `../repository` | recreates the web app's copy of the filter columns, a row per company and year, and each place's companies per year |
 | 7 | publish snapshots | `snapshot/` | writes each year's locations and uploads them |
 
 `pipeline.go` lists the steps of each command (`pipeline.Import`, `pipeline.Snapshot`,
@@ -66,11 +66,17 @@ in a transaction that is rolled back.
 The pipeline is the only backend. The data lives in two Neon projects, so that each has room
 under the Free plan's 1 GB: the map project (`neon/migrations`) keeps the filter copy,
 the places and the snapshots, and the companies project (`companies/migrations`)
-the companies' register details. The web app loads the snapshot from the map project's
-storage and calls the functions of both through their Data APIs: the map, the filters, the
-places and the history charts on the map project, the search bar on the companies project.
-A popup asks the map project for the companies at the point (`businesses_at_location`) and
-then the companies project for their details (`company_details`).
+the companies' register details and past names and seats. The web app loads the snapshot
+from the map project's storage and calls the functions of both through their Data APIs: the
+map, the filters, the places and the history charts on the map project, the search bar on
+the companies project (`search_companies`), which then asks the map project for the year's
+turnover and place of what it found (`companies_in_year`). A popup asks the map project for
+the companies at the point (`businesses_at_location`) and then the companies project for
+their details in the year (`company_details`).
+
+Everything the web app shows is the selected year's where the data has it: the name, seat,
+CAEN code, state, VAT, numbers and point. Only the legal form, registration number and date,
+and ownership are today's in every year, and the latest year has ANAF's status of today.
 
 Each Neon project's tables and functions are in its migrations folder (`neon/migrations`,
 `companies/migrations`, `consumer/migrations`), applied on merge by `backend/cmd/migrate`,
@@ -90,9 +96,12 @@ assets, debts, equity, total revenue and expenses), and every year keeps its deb
 whether its equity was negative.
 
 For each past year, it reads the register's dump taken just after the year ended
-(`data/raw_data/onrc/<year>/`, from data.gov.ro): the company's address and state
-(`STARE_FIRMA`) then. A company the dump lacks keeps today's address. Every year keeps
-the company's current CAEN code and legal form. Run `import -dry-run` first after
+(`data/raw_data/onrc/<year>/`, from data.gov.ro): the company's name, address and state
+(`STARE_FIRMA`) then. A company the dump lacks keeps today's name and address. The name is
+kept only when it really differs from today's (`names.go`): compared without case,
+punctuation, spaces and legal form, "GEOTOM SIGTECH SRL-D" is "GEOTOM SIGTECH S.R.L.", and
+"ALFA SRL" is "ALFA SA". A past year keeps its statement's CAEN code, or the current one
+when the statement has none, and every year the current legal form. Run `import -dry-run` first after
 downloading new sources: its output shows how many companies were read and placed,
 before anything is written.
 
@@ -102,8 +111,12 @@ before anything is written.
 and the VAT periods of `anaf.vat_periods` (`tax_payers.go`), about 20 of the 58 fields, so a
 full read sends a few hundred MB instead of the 2 GB of JSON the whole answers were.
 `records.go` turns each row into what the pipeline keeps. Besides the status, it keeps the
-ownership (foreign or state capital, wholly or partly), which every year takes, and the VAT
-registration periods, from which step 6 sets a past year's VAT on 31 December.
+ownership (foreign or state capital, wholly or partly), which every year takes, and ANAF's
+dates: the VAT registration periods, the latest fiscal inactivity (`data_inactivare` to
+`data_reactivare`), the latest VAT on collection (`data_inceput_tva_inc` to
+`data_sfarsit_tva_inc`) and the registration in RO e-Factura, from which step 6 sets a past
+year's state on 31 December. ANAF gives only the latest inactivity and VAT on collection, so
+an earlier one is missed.
 
 #### ANAF consumer projects
 
@@ -148,8 +161,8 @@ From each company's newest answer it sets (`apply.go`):
   codes" below). Companies had until September 2026 to move to CAEN Rev.3, and many did
   after filing their statement.
 - the postal code: ANAF's six-digit code of the seat, when the register has none.
-- `domiciliu_fiscal`: ANAF's one-line address of the fiscal domicile, when it is another
-  place than the registered seat, about 1% of the companies. ANAF often writes the two as
+- the fiscal domicile: ANAF's one-line address of it, when it is another place than the
+  registered seat, about 1% of the companies; only for placing them (step 4) and its report. ANAF often writes the two as
   one address spelled two ways (Stîngă and Stângă, Calea Lugoj and Calea Lugojului), which
   `address.SamePlace` takes for the same place, as the street match does.
 
@@ -296,7 +309,8 @@ then its fiscal domicile. One replaces the register's placement only when it is 
 more precise and lies in the register address's UAT (or its county, when the register
 address names no UAT that exists): the county and locality filters use the register's
 names, so a company must not move out of them. A company placed by its fiscal domicile gets
-the bit that says so. The step prints how many ANAF seats lie in the register address's
+the bit that says so, and its fiscal domicile as the address the popup shows, so that the
+address is always where the point is; its past years at the same place follow. The step prints how many ANAF seats lie in the register address's
 UAT (all but a few should: they are one address in two notations) and how many companies
 each address moved to a better precision. Without ANAF's addresses every company is placed
 exactly as by the register's address alone.
@@ -316,7 +330,8 @@ in past years or at ANAF's other addresses. Overture has no Romanian addresses, 
 A past year's address that `address.SamePlace` takes for the same place as today's keeps
 the company's point (`years.go`): older dumps write addresses differently, and placing
 them again would move most companies by up to a few hundred metres from year to year
-without a move. Only the others, 3-15% a year, are placed from the year's address.
+without a move. Only the others, 3-15% a year, are placed from the year's address, and
+keep it for step 5.
 
 The geocode report (`data/geocode_report.csv`, `GEOCODE_REPORT_PATH`; `report.go`)
 lists for every company the rule that placed it and the reason, and the address that did
@@ -330,15 +345,31 @@ secondary indexes dropped during the load and rebuilt after. While it loads (a f
 minutes), the web app's search and company details find nothing. ANAF's status is written
 by this load, never by an `UPDATE`, which would write a second copy of the table.
 
+Each company has `ani`, the years it is on the map, a bit each (`1 << (year - 2021)`), from
+its latest statement and its past years: the search bar finds only the companies on the
+selected year's map, and says how many it found only in other years.
+
+`../repository/company_years.go` then recreates `public.company_years`: a company's name and
+address at the end of each past year in which the name really differs from today's or step 4
+placed it at another place than today, NULL for the one that does not. `company_details`
+returns the year's name and address, and the company's other names with their years, shown
+small under its name in the popup and the search results; the search matches the past names
+too. A character the register's dump cut in half, as some rows of 2022 and 2023 end, is
+dropped from the address.
+
 ### 6. Store filters
 
 `../repository/company_filters.go` empties `private.company_filters`, the compact copy of
 the filter columns the web app's filters scan, and loads it with a row per company and
-year: the latest year from the companies, with ANAF's status, and the past years with
-their own numbers, place and register state. Each year goes through a temporary table,
+year: the latest year from the companies, with ANAF's status and current CAEN code, and the
+past years with their own numbers, CAEN code, place, register state and ANAF's state on 31
+December (found, VAT, fiscally inactive, RO e-Factura, VAT on collection;
+`Company.FlagsOn`). Each year goes through a temporary table,
 where the database looks up the place and CAEN sections, and is stored by location, so
-that a year, or a point in it, is read without the other years. Until the step ends the
-filters find nothing; the map keeps the old snapshots until step 7.
+that a year, or a point in it, is read without the other years. Last it counts each place's
+companies in each year into `private.company_place_years`, which the place search ranks
+by. Until the step ends the filters find nothing; the map keeps the old snapshots until
+step 7.
 
 ### 7. Publish snapshots
 
@@ -353,7 +384,8 @@ or from `VITE_SNAPSHOT_URL` when that is set, and a past year's next to it.
 
 ## Activity codes
 
-Each company has one code, `companies.caen_code`, stored as its source gives it. Companies
+Each company has one code today, `companies.caen_code`, and one in each year of the filter
+copy (the year's statement's in a past year), stored as its source gives it. Companies
 are midway between CAEN Rev.2 and Rev.3, and neither the statements nor ANAF say which
 revision a code is in; 505 numbers are in both, a few of them for different activities
 (4781 is food sold at stalls in Rev.2, car retail in Rev.3). So nothing is converted or

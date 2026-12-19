@@ -17,6 +17,29 @@ func TestVATRegisteredOn(t *testing.T) {
 	}
 }
 
+func TestFlagsOn(t *testing.T) {
+	company := Company{
+		ANAFFlags:       ANAFFound | ANAFInactive,
+		VATPeriods:      []DateRange{{From: "2022-01-01"}},
+		Inactive:        DateRange{From: "2023-05-10", To: "2024-02-01"},
+		VATOnCollection: DateRange{From: "2021-03-01"},
+		EFacturaSince:   "2022-07-01",
+	}
+	for date, want := range map[string]int16{
+		"2021-12-31": ANAFFound | ANAFVATOnCollection,
+		"2022-12-31": ANAFFound | ANAFVAT | ANAFEFactura | ANAFVATOnCollection,
+		"2023-12-31": ANAFFound | ANAFVAT | ANAFInactive | ANAFEFactura | ANAFVATOnCollection,
+		"2024-12-31": ANAFFound | ANAFVAT | ANAFEFactura | ANAFVATOnCollection, // reactivated
+	} {
+		if got := company.FlagsOn(date); got != want {
+			t.Errorf("FlagsOn(%s) = %b, want %b", date, got, want)
+		}
+	}
+	if flags := (&Company{VATPeriods: company.VATPeriods}).FlagsOn("2023-12-31"); flags != 0 {
+		t.Errorf("a company ANAF does not know: %b", flags)
+	}
+}
+
 func TestNumberPlaces(t *testing.T) {
 	village := Place{County: "Cluj", UAT: "Florești", UATKind: 3, Settlement: "Luna de Sus", Lat: 46_720_000, Lon: 23_420_000}
 	commune := Place{County: "Cluj", UAT: "Florești", UATKind: 3}
@@ -24,10 +47,10 @@ func TestNumberPlaces(t *testing.T) {
 		{CUI: 1, Year: 2024, Place: village},
 		{CUI: 2, Year: 2024, Place: commune},
 		{CUI: 3, Year: 2024, Place: village},
-		{CUI: 1, Year: 2023, Place: village}, // a past year: not counted
+		{CUI: 1, Year: 2023, Place: village},
 		{CUI: 4, Year: 2023, Place: Place{County: "Cluj"}},
 	}
-	places := numberPlaces(rows, 3)
+	places := numberPlaces(rows)
 	if len(places) != 3 {
 		t.Fatalf("%d places, want 3: %+v", len(places), places)
 	}
@@ -36,10 +59,7 @@ func TestNumberPlaces(t *testing.T) {
 			t.Errorf("row %d: place %d, want %d", i, rows[i].PlaceID, wantID)
 		}
 	}
-	if got := places[0]; got.ID != 1 || got.Settlement != "Luna de Sus" || got.Lat != 46_720_000 || got.Companies != 2 {
+	if got := places[0]; got.ID != 1 || got.Settlement != "Luna de Sus" || got.Lat != 46_720_000 {
 		t.Errorf("first place %+v", got)
-	}
-	if places[1].Companies != 1 || places[2].Companies != 0 {
-		t.Errorf("companies %d and %d, want 1 and 0", places[1].Companies, places[2].Companies)
 	}
 }

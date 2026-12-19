@@ -85,8 +85,10 @@ func resolveCompanies(resolver *resolver, companies []repository.Company, anafAd
 			company.Lat, company.Lon = microDegrees(placement.Point.Lat), microDegrees(placement.Point.Lon)
 		}
 		company.Place = placeOf(company.County, placementQueries[i])
+		// The address shown is always the one the point is at.
 		if sources[i] == FiscalDomicile {
 			company.ANAFFlags |= repository.ANAFPlacedAtFiscalDomicile
+			company.FullAddress = company.FiscalDomicile
 		}
 		companyOutcomes[i] = outcome{company: company, placement: placement, source: sources[i]}
 	}

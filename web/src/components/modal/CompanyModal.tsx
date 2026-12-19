@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 
 import { ANAF_FLAGS, type CompanyDetails } from '../../lib/types';
-import { formatRON } from '../../lib/format';
+import { formatOtherNames, formatRON } from '../../lib/format';
 import { CompanyHistory } from './CompanyHistory';
 
 // Legal forms of self-employed people, whose badge has its own colour.
@@ -214,6 +214,10 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
             <h2 className="text-lg font-bold leading-snug tracking-tight text-white line-clamp-2" title={company.denumire}>
               {company.denumire}
             </h2>
+            {/* The other names, so that a renamed company does not look like another */}
+            {company.alte_denumiri.length > 0 && (
+              <p className="text-xs text-slate-400 line-clamp-2">{formatOtherNames(company.alte_denumiri)}</p>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -228,22 +232,10 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
         <div className="p-4 sm:p-6 space-y-4 h-[460px] min-h-0 overflow-y-auto short:h-auto short:flex-none short:overflow-visible text-slate-700 text-sm overscroll-contain">
           {/* Address & Registration */}
           <div className="grid grid-cols-1 gap-3 p-3.5 bg-slate-50 rounded-xl border border-slate-100">
-            {/* Today's seat, also in a past year, when the company may have been elsewhere */}
-            <Detail icon={MapPin} label="Adresă Sediu (actuală)">
+            {/* The seat in the year, where the map shows the company */}
+            <Detail icon={MapPin} label="Adresă Sediu">
               <span className="font-medium text-slate-800">{company.adresa_completa || `${company.localitate}, Jud. ${company.judet}`}</span>
             </Detail>
-
-            {company.domiciliu_fiscal && (
-              <Detail icon={Landmark} label="Domiciliu Fiscal">
-                <span className="font-medium text-slate-800">{company.domiciliu_fiscal}</span>
-                {(company.anaf_flags & ANAF_FLAGS.placedAtFiscalDomicile) !== 0 && (
-                  <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-brand-700">
-                    <MapPin className="w-3 h-3" />
-                    Poziționată pe hartă după domiciliul fiscal
-                  </span>
-                )}
-              </Detail>
-            )}
 
             <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200/60">
               <Detail icon={Building2} label="Nr. Înregistrare">
@@ -259,7 +251,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
             </div>
           </div>
 
-          {status && <TaxpayerStatus company={company} />}
+          {status && <TaxpayerStatus company={company} latestYear={years[years.length - 1]} />}
 
           {/* CAEN Activity */}
           {company.caen_code && (
@@ -272,7 +264,7 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Indicatori Financiari ({company.an_financiar || 2025})
+                Indicatori Financiari ({company.an_financiar})
               </span>
               <span className="text-xs text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-medium whitespace-nowrap">
                 Bilanț ANAF Validat
@@ -300,7 +292,8 @@ export const CompanyModal: React.FC<CompanyModalProps> = ({
   );
 };
 
-const TaxpayerStatus: React.FC<{ company: CompanyDetails }> = ({ company }) => {
+// ANAF's state in the year: on the day ANAF was asked in the latest year, else on 31 December.
+const TaxpayerStatus: React.FC<{ company: CompanyDetails; latestYear?: number }> = ({ company, latestYear }) => {
   const flags = company.anaf_flags;
   const labels = [
     { text: flags & ANAF_FLAGS.vat ? 'Plătitor TVA' : 'Neplătitor TVA', highlight: (flags & ANAF_FLAGS.vat) !== 0 },
@@ -309,7 +302,8 @@ const TaxpayerStatus: React.FC<{ company: CompanyDetails }> = ({ company }) => {
     ...(flags & ANAF_FLAGS.foreignCapital ? [{ text: 'Capital străin', highlight: false }] : []),
     ...(flags & ANAF_FLAGS.stateCapital ? [{ text: 'Capital de stat', highlight: false }] : []),
   ];
-  const checkedOn = company.anaf_verificat_la && ` la ${new Date(company.anaf_verificat_la).toLocaleDateString('ro-RO')}`;
+  const date = company.an_financiar === latestYear ? company.anaf_verificat_la : `${company.an_financiar}-12-31`;
+  const checkedOn = date && ` la ${new Date(date).toLocaleDateString('ro-RO')}`;
   return (
     <Detail icon={ShieldCheck} label={`Stare Fiscală ANAF${checkedOn}`} className={CARD_CLASS}>
       <div className="mt-1.5 flex flex-wrap gap-1.5">

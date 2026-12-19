@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, Loader2, MapPin, X } from 'lucide-react';
 import { backend } from '../../lib/backend';
-import { formatRON } from '../../lib/format';
+import { formatOtherNames, formatRON } from '../../lib/format';
 import type { SearchResult } from '../../lib/types';
 
 // Companies are searched for once the query has this many characters and has not changed
@@ -11,12 +11,15 @@ const SEARCH_DELAY_MS = 250;
 const MAX_RESULTS = 8;
 
 interface SearchBarProps {
+  year: number | null; // the year the map shows, whose companies are searched
   onSelectCompany: (company: SearchResult) => void;
 }
 
-export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
+export const SearchBar: React.FC<SearchBarProps> = ({ year, onSelectCompany }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
+  // The companies found only in other years than the one searched.
+  const [otherYears, setOtherYears] = useState(0);
   // The query the results are for: null while there are none to show.
   const [resultsFor, setResultsFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -52,9 +55,10 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const found = await backend.searchCompanies(trimmed, MAX_RESULTS);
+        const found = await backend.searchCompanies(trimmed, MAX_RESULTS, year);
         if (stale) return;
-        setResults(found);
+        setResults(found.companies);
+        setOtherYears(found.otherYears);
         setResultsFor(trimmed);
         setFailed(false);
         setIsOpen(true);
@@ -73,7 +77,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, year]);
 
   const select = (company: SearchResult) => {
     picked.current = company.denumire;
@@ -91,7 +95,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
     inputRef.current?.focus();
   };
 
-  const showEmpty = !loading && resultsFor !== null && results.length === 0;
+  const showEmpty = !loading && resultsFor !== null && results.length === 0 && otherYears === 0;
+  const showOtherYears = !loading && resultsFor !== null && otherYears > 0;
 
   return (
     <div ref={containerRef} className="relative w-full">
@@ -109,7 +114,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
             picked.current = null;
             setQuery(e.target.value);
           }}
-          onFocus={() => (results.length > 0 || showEmpty) && setIsOpen(true)}
+          onFocus={() => (results.length > 0 || showEmpty || showOtherYears) && setIsOpen(true)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && results.length > 0) select(results[0]);
             else if (e.key === 'Escape') setIsOpen(false);
@@ -134,7 +139,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
         )}
       </div>
 
-      {isOpen && (results.length > 0 || showEmpty || failed) && (
+      {isOpen && (results.length > 0 || showEmpty || showOtherYears || failed) && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-white rounded-xl shadow-xl border border-slate-100 max-h-[min(20rem,calc(100dvh-5rem))] overflow-y-auto overscroll-contain z-50 divide-y divide-slate-100">
           {failed && <div className="p-3 text-xs text-rose-600">Căutarea nu a reușit. Încearcă din nou.</div>}
           {!failed && showEmpty && (
@@ -160,12 +165,20 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSelectCompany }) => {
               <div className="font-semibold text-slate-900 text-sm truncate group-hover:text-brand-600 transition-colors">
                 {comp.denumire}
               </div>
+              {comp.alte_denumiri.length > 0 && (
+                <div className="text-[11px] text-slate-400 truncate">{formatOtherNames(comp.alte_denumiri)}</div>
+              )}
               <div className="flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
                 <MapPin className="w-3 h-3 text-slate-400 flex-shrink-0" />
                 <span className="truncate">{comp.localitate}, Jud. {comp.judet}</span>
               </div>
             </button>
           ))}
+          {!failed && showOtherYears && (
+            <div className="p-3 text-xs text-slate-500">
+              {otherYears === 1 ? 'O firmă găsită' : `${otherYears.toLocaleString('ro-RO')} ${otherYears % 100 >= 20 || otherYears % 100 === 0 ? 'de ' : ''}firme găsite`} doar în alți ani
+            </div>
+          )}
         </div>
       )}
     </div>
