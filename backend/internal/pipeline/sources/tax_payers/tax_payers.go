@@ -111,7 +111,7 @@ func readRecords(ctx context.Context, shard sqlx.QueryerContext, records map[int
 }
 
 // Request queues, each in its shard, the companies without a recent enough answer. Each shard
-// asks ANAF about 100 of them a request, about one request a second, 13 minutes every hour.
+// asks ANAF about 100 of them a request, about one request a second, 13 minutes of every 15.
 func Request(ctx context.Context, shards []*sqlx.DB, companies []repository.Company, options Options) error {
 	var answeredSince *time.Time
 	if options.MaxAge > 0 {
@@ -155,8 +155,8 @@ func shardCUIs(cuis []int64, shardCount int) [][]int64 {
 	return shards
 }
 
-// askRuns says how many hourly 13-minute runs a shard needs for its waiting companies: 100 a
-// request, 1.1 s apart.
+// askRuns says how many 13-minute runs, one every 15 minutes, a shard needs for its waiting
+// companies: 100 a request, 1.1 s apart.
 func askRuns(shard int, waiting int64) string {
 	if waiting == 0 {
 		return "nothing to ask"
@@ -164,5 +164,5 @@ func askRuns(shard int, waiting int64) string {
 	requests := (waiting + 99) / 100
 	asking := time.Duration(requests) * 1100 * time.Millisecond
 	runs := (asking + 13*time.Minute - 1) / (13 * time.Minute)
-	return fmt.Sprintf("about %v of asking: %d hourly run(s), or make anaf-ask SHARD=%d to start one now", asking.Round(time.Second), runs, shard)
+	return fmt.Sprintf("about %v of asking: %d run(s), one every 15 minutes, or make anaf-ask SHARD=%d to start one now", asking.Round(time.Second), runs, shard)
 }
