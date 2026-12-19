@@ -28,8 +28,8 @@ too. `snapshot` needs only the map project.
 Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the three consumer Neon
 projects (shards); the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is
 the producer: it queues each company of every year without an answer in its shard, says how
-many 13-minute runs each shard needs, and returns at once. Each shard asks ANAF when started by
-hand, `make anaf-ask SHARD=n`, about 80 minutes of runs per shard for every company (see "ANAF
+many 13-minute runs each shard needs, and returns at once. Each shard asks ANAF every
+hour, at :00, :15 and :30, 13 minutes a run, about 6 hours for every company (see "ANAF
 consumer projects" below). `-anaf-max-age 720h` also queues the companies answered more than
 30 days ago; `-anaf-limit n` looks only at the first n companies by CUI.
 
@@ -117,13 +117,15 @@ workflow's `consumer` matrix.
 
 - `anaf.request_taxpayers(cuis, answered_since)`, the producer, puts in the queue table
   `anaf.queue` the CUIs with no answer since `answered_since` and not already queued.
-- the `ask-anaf` function, the consumer, runs only when started by hand: `make anaf-ask SHARD=n`
-  calls it with the key `ASK_ANAF_KEY` (in the root `.env` and the repository's secrets, as
-  Neon has no way to run a function on demand and its URL is public), and waits for its
-  answer. A run asks about 100 queued CUIs per request, at least 1.1 s apart, as ANAF allows
-  one a second, until the queue is empty or 13 minutes pass; run it again until `pipeline
-  anaf` or the run's answer shows nothing waiting. Start one shard at a time: the shards do
-  not know of each other. A request that fails, times out, or comes back as anything but
+- the `ask-anaf` function, the consumer, runs every hour on a schedule (`consumer/neon.ts`),
+  shard 1 at :00, shard 2 at :15 and shard 3 at :30 (`ANAF_SHARD` in the workflow's matrix),
+  so only one shard asks ANAF at a time without the shards knowing of each other. A run asks
+  about 100 queued CUIs per request, at least 1.1 s apart, as ANAF allows one a second, until
+  the queue is empty or 13 minutes pass; with nothing queued it only wakes and stops.
+  `make anaf-ask SHARD=n` starts a run now, calling the function with the key `ASK_ANAF_KEY`
+  (in the root `.env` and the repository's secrets: Neon has no way to run a function on
+  demand, and its URL is public), and waits for its answer; start it between :45 and :59, or
+  when the other shards have nothing queued. A request that fails, times out, or comes back as anything but
   ANAF's answer about exactly those CUIs (its firewall answers with an HTML page at times)
   ends the run; its CUIs are tried again 5 minutes later, and after five tries wait until
   the next `pipeline anaf` queues them again.

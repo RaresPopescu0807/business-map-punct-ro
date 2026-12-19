@@ -31,8 +31,8 @@ func TestShardCUIs(t *testing.T) {
 func TestAskRuns(t *testing.T) {
 	for waiting, want := range map[int64]string{
 		0:      "nothing to ask",
-		1:      "about 1s of asking: 1 run(s) of make anaf-ask SHARD=2",
-		430000: "about 1h18m50s of asking: 7 run(s) of make anaf-ask SHARD=2",
+		1:      "about 1s of asking: 1 hourly run(s), or make anaf-ask SHARD=2 to start one now",
+		430000: "about 1h18m50s of asking: 7 hourly run(s), or make anaf-ask SHARD=2 to start one now",
 	} {
 		if got := askRuns(2, waiting); got != want {
 			t.Errorf("askRuns(2, %d) = %q, want %q", waiting, got, want)
