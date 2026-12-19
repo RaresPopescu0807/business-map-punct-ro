@@ -183,8 +183,8 @@ jobs:
       matrix:
         include:
           - shard: 1
-            project_id: orange-violet-76018258 # "Business Map ANAF"
-            branch_id: br-autumn-thunder-bgx3hom9 # its production branch
+            project_id: plain-lab-85859266 # "Business Map ANAF 1"
+            branch_id: br-late-haze-bhx9rbbj # its production branch
           - shard: 2
             project_id: soft-forest-97055659 # "Business Map ANAF 2"
             branch_id: br-lingering-rain-bg3wb84d # its production branch
