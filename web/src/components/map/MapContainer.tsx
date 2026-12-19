@@ -22,7 +22,7 @@ import {
   sparseness,
 } from '../../lib/mapLayers';
 import { latOf, lonOf, mercatorX, mercatorY, worldSize } from '../../lib/mercator';
-import { formatRON } from '../../lib/format';
+import { formatOtherNames, formatRON } from '../../lib/format';
 import { useMapStyle } from '../../lib/mapStyles';
 
 interface MapContainerProps {
@@ -377,6 +377,9 @@ export const MapContainer: React.FC<MapContainerProps> = ({
                   <span className="text-slate-400 font-mono">CUI: {top.cui}</span>
                 </div>
                 <div className="font-semibold">{top.denumire}</div>
+                {top.alte_denumiri.length > 0 && (
+                  <div className="text-[11px] text-slate-400">{formatOtherNames(top.alte_denumiri)}</div>
+                )}
                 {top.cifra_afaceri > 0
                   ? <div className="font-bold text-emerald-400">{formatRON(top.cifra_afaceri)}</div>
                   : <div className="text-slate-400">Fără cifră de afaceri</div>}

@@ -21,6 +21,13 @@ type taxpayerRow struct {
 	Inactive          bool   `db:"status_inactivi"`
 	EFactura          bool   `db:"status_ro_e_factura"`
 
+	// YYYY-MM-DD, "" when ANAF gives none: the latest inactivity and VAT on collection.
+	InactiveFrom        string `db:"data_inactivare"`
+	InactiveTo          string `db:"data_reactivare"`
+	EFacturaFrom        string `db:"data_inreg_reg_ro_e_factura"`
+	VATOnCollectionFrom string `db:"data_inceput_tva_inc"`
+	VATOnCollectionTo   string `db:"data_sfarsit_tva_inc"`
+
 	SeatCounty       string `db:"sdenumire_judet"`
 	SeatLocality     string `db:"sdenumire_localitate"`
 	SeatStreet       string `db:"sdenumire_strada"`
@@ -35,13 +42,16 @@ type taxpayerRow struct {
 
 // record is what the pipeline keeps of ANAF's answer about one company.
 type record struct {
-	checkedOn      string // YYYY-MM-DD
-	flags          int16  // repository.ANAF* bits, 0 for a company ANAF does not know
-	state          string // "INREGISTRAT", "RADIERE", ...
-	caen           string
-	seat, domicile anafAddress
-	domicileLine   string // the fiscal domicile in one line, with the block the fields above lack
-	vatPeriods     []repository.DateRange
+	checkedOn       string // YYYY-MM-DD
+	flags           int16  // repository.ANAF* bits, 0 for a company ANAF does not know
+	state           string // "INREGISTRAT", "RADIERE", ...
+	caen            string
+	seat, domicile  anafAddress
+	domicileLine    string // the fiscal domicile in one line, with the block the fields above lack
+	vatPeriods      []repository.DateRange
+	inactive        repository.DateRange
+	vatOnCollection repository.DateRange
+	eFacturaSince   string
 }
 
 func (cuiRecord record) found() bool {
@@ -63,14 +73,26 @@ func newRecord(row *taxpayerRow) record {
 	}
 	flags, state := classify(row)
 	return record{
-		checkedOn:    row.CheckedOn,
-		flags:        flags,
-		state:        state,
-		caen:         strings.TrimSpace(row.CAEN),
-		seat:         anafAddress{row.SeatCounty, row.SeatLocality, row.SeatStreet, row.SeatNumber, row.SeatPostcode},
-		domicile:     anafAddress{row.DomicileCounty, row.DomicileLocality, row.DomicileStreet, row.DomicileNumber, row.DomicilePostcode},
-		domicileLine: strings.TrimSpace(row.Address),
+		checkedOn:       row.CheckedOn,
+		flags:           flags,
+		state:           state,
+		caen:            strings.TrimSpace(row.CAEN),
+		seat:            anafAddress{row.SeatCounty, row.SeatLocality, row.SeatStreet, row.SeatNumber, row.SeatPostcode},
+		domicile:        anafAddress{row.DomicileCounty, row.DomicileLocality, row.DomicileStreet, row.DomicileNumber, row.DomicilePostcode},
+		domicileLine:    strings.TrimSpace(row.Address),
+		inactive:        period(row.InactiveFrom, row.InactiveTo),
+		vatOnCollection: period(row.VATOnCollectionFrom, row.VATOnCollectionTo),
+		eFacturaSince:   row.EFacturaFrom,
 	}
+}
+
+// period runs from from to to; an end before the start ended an earlier period, so the
+// period lasts.
+func period(from, to string) repository.DateRange {
+	if to < from {
+		to = ""
+	}
+	return repository.DateRange{From: from, To: to}
 }
 
 // stateFlags matches registration states by their whole text: "RELUARE ACTIVITATE" ends a

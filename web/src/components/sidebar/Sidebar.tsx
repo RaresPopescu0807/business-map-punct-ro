@@ -144,6 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onChange={onFiltersChange}
             onCountySelect={onCountySelect}
             onPlaceSelect={onPlaceSelect}
+            year={year}
           />
         </div>
 

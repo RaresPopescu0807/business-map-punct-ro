@@ -16,9 +16,10 @@ interface FilterLocationProps {
   onChange: (patch: Partial<FilterState>) => void;
   onCountySelect: (county: CountyInfo | null, sector?: SectorInfo | null) => void;
   onPlaceSelect: (place: PlaceResult) => void;
+  year: number | null; // the year the map shows, whose places are searched
 }
 
-export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChange, onCountySelect, onPlaceSelect }) => {
+export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChange, onCountySelect, onPlaceSelect, year }) => {
   const selected = filters.sector !== null ? SECTOR_PREFIX + filters.sector : filters.judet;
 
   const handleSelect = (value: string) => {
@@ -55,7 +56,7 @@ export const FilterLocation: React.FC<FilterLocationProps> = ({ filters, onChang
       </Field>
 
       <Field label="Oraș / Comună / Sat">
-        <FilterPlace filters={filters} onChange={onChange} onPlaceSelect={onPlaceSelect} />
+        <FilterPlace filters={filters} onChange={onChange} onPlaceSelect={onPlaceSelect} year={year} />
       </Field>
     </div>
   );

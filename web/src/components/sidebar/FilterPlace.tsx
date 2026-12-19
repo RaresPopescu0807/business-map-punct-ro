@@ -18,12 +18,13 @@ interface FilterPlaceProps {
   filters: FilterState;
   onChange: (patch: Partial<FilterState>) => void;
   onPlaceSelect: (place: PlaceResult) => void;
+  year: number | null; // the year the map shows
 }
 
 /** The commune, town, city or village filter: a search, or the chosen place. */
-export const FilterPlace: React.FC<FilterPlaceProps> = ({ filters, onChange, onPlaceSelect }) => {
+export const FilterPlace: React.FC<FilterPlaceProps> = ({ filters, onChange, onPlaceSelect, year }) => {
   const place = filters.place;
-  if (!place) return <PlaceSearch county={filters.judet} onSelect={onPlaceSelect} />;
+  if (!place) return <PlaceSearch county={filters.judet} year={year} onSelect={onPlaceSelect} />;
 
   const uat = uatLabel(place.uat, place.uatKind);
   return (
@@ -60,8 +61,12 @@ export const FilterPlace: React.FC<FilterPlaceProps> = ({ filters, onChange, onP
   );
 };
 
-/** Searches the places by name, those of the chosen county first. */
-const PlaceSearch: React.FC<{ county: string; onSelect: (place: PlaceResult) => void }> = ({ county, onSelect }) => {
+/** Searches the places with companies in the year by name, those of the chosen county first. */
+const PlaceSearch: React.FC<{ county: string; year: number | null; onSelect: (place: PlaceResult) => void }> = ({
+  county,
+  year,
+  onSelect,
+}) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlaceResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -86,7 +91,7 @@ const PlaceSearch: React.FC<{ county: string; onSelect: (place: PlaceResult) => 
     const timer = setTimeout(async () => {
       setLoading(true);
       try {
-        const found = await backend.searchPlaces(query.trim(), MAX_RESULTS);
+        const found = await backend.searchPlaces(query.trim(), MAX_RESULTS, year);
         if (stale) return;
         const inCounty = (place: PlaceResult) => (place.judet === county ? 0 : 1);
         setResults([...found].sort((a, b) => inCounty(a) - inCounty(b)));
@@ -101,7 +106,7 @@ const PlaceSearch: React.FC<{ county: string; onSelect: (place: PlaceResult) => 
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, county]);
+  }, [query, county, year]);
 
   return (
     <div ref={containerRef} className="relative">
@@ -118,7 +123,9 @@ const PlaceSearch: React.FC<{ county: string; onSelect: (place: PlaceResult) => 
 
       {isOpen && (
         <div className="absolute top-10 left-0 right-0 bg-white rounded-lg shadow-xl border border-slate-100 max-h-72 overflow-y-auto z-50 divide-y divide-slate-100">
-          {results.length === 0 && <div className="p-3 text-xs text-slate-500">Nicio localitate cu firme</div>}
+          {results.length === 0 && (
+            <div className="p-3 text-xs text-slate-500">Nicio localitate cu firme{year ? ` în ${year}` : ''}</div>
+          )}
           {results.map((place) => (
             <button
               key={`${place.judet}|${place.uat}|${place.uat_kind}|${place.settlement}`}

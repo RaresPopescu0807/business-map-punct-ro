@@ -13,6 +13,22 @@ export function formatRON(amount: number): string {
   return amount.toLocaleString('ro-RO') + ' RON';
 }
 
+// Years, with runs of them joined: [2021, 2022, 2024] -> "2021–2022, 2024".
+export function formatYears(years: number[]): string {
+  const runs: string[] = [];
+  for (let i = 0; i < years.length; i++) {
+    const start = years[i];
+    while (years[i + 1] === years[i] + 1) i++;
+    runs.push(start === years[i] ? `${start}` : `${start}–${years[i]}`);
+  }
+  return runs.join(', ');
+}
+
+// A company's other names with their years: "ALFA SRL (2021–2022) · BETA SRL".
+export function formatOtherNames(names: { denumire: string; ani: number[] }[]): string {
+  return names.map((name) => (name.ani.length > 0 ? `${name.denumire} (${formatYears(name.ani)})` : name.denumire)).join(' · ');
+}
+
 // A short form for chart axes: 8,7 mld, 371 mil, 120 mii, 950.
 export function formatCompact(amount: number): string {
   if (amount < 0) return '-' + formatCompact(-amount);

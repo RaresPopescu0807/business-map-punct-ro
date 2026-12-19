@@ -10,7 +10,7 @@
 //	          4. place companies        each company's address on the map, and its address
 //	                                    in each past year (geocode/)
 //	          5. store companies        recreate the companies project's companies table
-//	                                    with them (../repository)
+//	                                    with them, and their past names and seats (../repository)
 //	          6. store filters          the map project's copy of the filter columns, a row
 //	                                    per company and year (../repository)
 //	snapshot  7. publish snapshots      each year's locations, written and uploaded (snapshot/)
@@ -95,7 +95,7 @@ func Import(repo *repository.Repository, options Options) []Step {
 	}
 	return append(importSteps,
 		Step{"store companies", func(ctx context.Context) error {
-			return repo.RecreateCompanies(ctx, companies)
+			return repo.RecreateCompanies(ctx, companies, pastYears)
 		}},
 		Step{"store filters", func(ctx context.Context) error {
 			return repo.RecreateCompanyFilters(ctx, companies, pastYears)

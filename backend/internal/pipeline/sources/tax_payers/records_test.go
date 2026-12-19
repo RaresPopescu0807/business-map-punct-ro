@@ -69,3 +69,22 @@ func TestNewRecord(t *testing.T) {
 		t.Errorf("not found: %+v", notFound)
 	}
 }
+
+// TestRecordDates keeps ANAF's latest inactivity, VAT on collection and e-Factura dates; an end
+// before the start ended an earlier period.
+func TestRecordDates(t *testing.T) {
+	cuiRecord := newRecord(ptr(fixtureRow(func(row *taxpayerRow) {
+		row.InactiveFrom, row.InactiveTo = "2023-05-10", "2024-02-01"
+		row.VATOnCollectionFrom, row.VATOnCollectionTo = "2022-01-01", "2019-12-31"
+		row.EFacturaFrom = "2022-07-01"
+	})))
+	if want := (repository.DateRange{From: "2023-05-10", To: "2024-02-01"}); cuiRecord.inactive != want {
+		t.Errorf("inactive %+v, want %+v", cuiRecord.inactive, want)
+	}
+	if want := (repository.DateRange{From: "2022-01-01"}); cuiRecord.vatOnCollection != want {
+		t.Errorf("VAT on collection %+v, want %+v", cuiRecord.vatOnCollection, want)
+	}
+	if cuiRecord.eFacturaSince != "2022-07-01" {
+		t.Errorf("e-Factura since %q", cuiRecord.eFacturaSince)
+	}
+}

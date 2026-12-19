@@ -51,6 +51,7 @@ func TestAlternatives(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			companies := []repository.Company{tt.company}
 			companies[0].ANAFFlags = repository.ANAFFound
+			companies[0].FullAddress, companies[0].FiscalDomicile = "the seat", "the fiscal domicile"
 			companyOutcomes, _ := resolveCompanies(resolver, companies, []tax_payers.Addresses{tt.anaf})
 			got := companyOutcomes[0]
 			if got.placement.RuleName != tt.wantRule || got.source != tt.wantSource {
@@ -58,7 +59,8 @@ func TestAlternatives(t *testing.T) {
 			}
 			if company := companies[0]; company.GeocodePrecision != int16(got.placement.Precision) ||
 				(company.ANAFFlags&repository.ANAFPlacedAtFiscalDomicile != 0) != (tt.wantSource == FiscalDomicile) ||
-				company.ANAFFlags&repository.ANAFFound == 0 {
+				company.ANAFFlags&repository.ANAFFound == 0 ||
+				(company.FullAddress == "the fiscal domicile") != (tt.wantSource == FiscalDomicile) {
 				t.Errorf("company %+v", company)
 			}
 		})

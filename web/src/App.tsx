@@ -290,24 +290,31 @@ export const App: React.FC = () => {
     }
   }, [fetchLocation]);
 
-  // Search selection handler - fly to the company and show the companies at its location
+  // Search selection: the companies at the found company's point in the year that match the
+  // filter, as a click there shows them. When the filter leaves the company out, it is reset
+  // and they are asked for again. The map flies to the point, unless the company is not placed.
   const handleSearchSelect = useCallback(async (company: SearchResult) => {
     try {
-      if (company.lat !== 0 && company.lon !== 0) {
-        setViewState(viewAt(company.lon, company.lat, COMPANY_ZOOM));
+      let companies = await backend.companiesAtCompany(company.cui, { ...activeFilter, p_an: year });
+      if (activeFilter && !companies.some((found) => found.cui === company.cui)) {
+        setFilters(DEFAULT_FILTERS);
+        setNotice(`Filtrele au fost resetate pentru a afișa ${company.denumire}`);
+        companies = await backend.companiesAtCompany(company.cui, { p_an: year });
       }
-
-      const companies = await backend.companiesAtCompany(company.cui, year);
-      if (companies.length > 0) {
-        setSelectedCompanies(companies);
-        setSelectedCui(company.cui);
-      } else {
-        setNotice(`${company.denumire} nu are date pe hartă`);
+      const found = companies.find((candidate) => candidate.cui === company.cui);
+      if (!found) {
+        setNotice(`${company.denumire} nu are date pe hartă${year ? ` în ${year}` : ''}`);
+        return;
       }
+      if (found.lat !== 0 && found.lon !== 0) {
+        setViewState(viewAt(found.lon, found.lat, COMPANY_ZOOM));
+      }
+      setSelectedCompanies(companies);
+      setSelectedCui(company.cui);
     } catch (err) {
       console.error('Search select error:', err);
     }
-  }, [year]);
+  }, [activeFilter, year]);
 
   const updateFilters = useCallback((patch: Partial<FilterState>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
@@ -329,19 +336,20 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // A name of a place clicked on the map: filter by the place written there, staying put.
+  // A name of a place clicked on the map: filter by the place written there, staying put,
+  // unless it has no companies in the year.
   const handlePlaceLabelClick = useCallback(async (name: string, lon: number, lat: number) => {
     try {
-      const place = await backend.locatePlace(name, lon, lat);
+      const place = await backend.locatePlace(name, lon, lat, year);
       if (place) {
         setFilters((prev) => ({ ...prev, judet: place.judet, sector: null, place: placeFilterOf(place) }));
       } else {
-        setNotice(`Nicio firmă în ${name}`);
+        setNotice(`Nicio firmă în ${name}${year ? ` în ${year}` : ''}`);
       }
     } catch (err) {
       console.error('Place lookup error:', err);
     }
-  }, []);
+  }, [year]);
 
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-slate-900">
@@ -367,7 +375,7 @@ export const App: React.FC = () => {
         className="fixed top-4 transform -translate-x-1/2 z-[35]"
         style={{ left: search.centre, width: search.width }}
       >
-        <SearchBar onSelectCompany={handleSearchSelect} />
+        <SearchBar year={year} onSelectCompany={handleSearchSelect} />
       </div>
 
       {/* Map Controls (Top Right) */}

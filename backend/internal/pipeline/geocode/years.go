@@ -15,7 +15,7 @@ import (
 // year's address that is the same place as the company's today (address.SamePlace) takes
 // the company's point and place, so that a company that did not move stays put from
 // year to year, however differently the year's dump of the register wrote its address.
-// Any other is placed like a company's.
+// Any other is placed like a company's, and only it keeps the year's FullAddress.
 func LocateYears(index *places.Index, companies []repository.Company, pastYears []repository.CompanyYear) {
 	companyIndex := make(map[int32]int, len(companies))
 	for i, company := range companies {
@@ -35,9 +35,13 @@ func LocateYears(index *places.Index, companies []repository.Company, pastYears 
 		if samePlace[i] {
 			pastYear.County, pastYear.Locality, pastYear.Sector = company.County, company.Locality, company.Sector
 			pastYear.Lat, pastYear.Lon, pastYear.Place = company.Lat, company.Lon, company.Place
+			pastYear.FullAddress = ""
 		} else {
 			moved = append(moved, i)
 			movedByYear[pastYear.Year]++
+			if pastYear.FullAddress == company.FullAddress {
+				pastYear.FullAddress = ""
+			}
 		}
 	}
 	movedAddresses := make([]address.Address, len(moved))

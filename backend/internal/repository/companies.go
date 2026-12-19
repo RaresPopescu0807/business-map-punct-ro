@@ -48,12 +48,18 @@ type Company struct {
 	Lon              int32  `db:"longitude"`         // micro-degrees, 0 when not placed
 	GeocodePrecision int16  `db:"geocode_precision"` // 0 when not placed
 
-	ANAFFlags      int16  `db:"anaf_flags"`             // the ANAF* bits below, 0 without ANAF
-	ANAFCheckedOn  string `db:"anaf_verificat_la,null"` // YYYY-MM-DD
-	FiscalDomicile string `db:"domiciliu_fiscal,null"`  // only when it is not the seat
+	ANAFFlags     int16  `db:"anaf_flags"`             // the ANAF* bits below, 0 without ANAF
+	ANAFCheckedOn string `db:"anaf_verificat_la,null"` // YYYY-MM-DD
+	MapYears      int16  `db:"ani"`                    // the years on the map, a bit each (YearBit)
 
-	VATPeriods []DateRange `db:"-"` // ANAF's VAT registrations, for the VAT of past years
-	Place      Place       `db:"-"` // set by the geocoder
+	// ANAF's dates, for the state at the end of past years (FlagsOn).
+	VATPeriods      []DateRange `db:"-"` // VAT registrations
+	Inactive        DateRange   `db:"-"` // the latest fiscal inactivity
+	VATOnCollection DateRange   `db:"-"` // the latest VAT on collection
+	EFacturaSince   string      `db:"-"` // in RO e-Factura since, YYYY-MM-DD
+
+	FiscalDomicile string `db:"-"` // only when it is not the seat, for the geocoder and its report
+	Place          Place  `db:"-"` // set by the geocoder
 
 	// The rest of the register address, for the geocoder; only FullAddress is stored.
 	Street       string `db:"-"`
@@ -62,17 +68,52 @@ type Company struct {
 	PostalCode   string `db:"-"`
 }
 
-// DateRange runs from From to To (YYYY-MM-DD); To is "" while it lasts.
+// DateRange runs from From to To (YYYY-MM-DD); To is "" while it lasts, and From "" for none.
 type DateRange struct{ From, To string }
+
+// Covers reports whether the range covers date (YYYY-MM-DD).
+func (period DateRange) Covers(date string) bool {
+	return period.From != "" && period.From <= date && (period.To == "" || period.To > date)
+}
 
 // VATRegisteredOn reports whether ANAF's VAT registrations cover date (YYYY-MM-DD).
 func (company *Company) VATRegisteredOn(date string) bool {
-	for _, period := range company.VATPeriods {
-		if period.From <= date && (period.To == "" || period.To > date) {
-			return true
+	return slices.ContainsFunc(company.VATPeriods, func(period DateRange) bool { return period.Covers(date) })
+}
+
+// FlagsOn returns the ANAF* bits ANAF's dates give on date (YYYY-MM-DD): found, VAT, fiscally
+// inactive, RO e-Factura and VAT on collection. ANAF gives only the latest inactivity and VAT on
+// collection, so an earlier one is missed.
+func (company *Company) FlagsOn(date string) (flags int16) {
+	if company.ANAFFlags&ANAFFound == 0 {
+		return 0
+	}
+	for _, bit := range []struct {
+		set  bool
+		flag int16
+	}{
+		{true, ANAFFound},
+		{company.VATRegisteredOn(date), ANAFVAT},
+		{company.Inactive.Covers(date), ANAFInactive},
+		{company.EFacturaSince != "" && company.EFacturaSince <= date, ANAFEFactura},
+		{company.VATOnCollection.Covers(date), ANAFVATOnCollection},
+	} {
+		if bit.set {
+			flags |= bit.flag
 		}
 	}
-	return false
+	return flags
+}
+
+// FirstMapYear is the year of the lowest bit of Company.MapYears, which has room for 15 years.
+const FirstMapYear = 2021
+
+// YearBit is year's bit in Company.MapYears, 0 for a year it has no room for.
+func YearBit(year int16) int16 {
+	if year < FirstMapYear || year >= FirstMapYear+15 {
+		return 0
+	}
+	return 1 << (year - FirstMapYear)
 }
 
 // The bits of Company.ANAFFlags. web/src/lib/types.ts repeats them.
@@ -114,11 +155,16 @@ func columnValues[T any](columnFields []*reflectx.FieldInfo, row *T) []any {
 	return values
 }
 
-// RecreateCompanies empties the companies table and loads companies into it. The secondary
-// indexes are dropped during the load and rebuilt after, which is faster than updating them
-// row by row, and emptying the table frees its space at once. While it loads, the web app's
-// search and company details, which read the table, find nothing.
-func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Company) error {
+// RecreateCompanies empties the companies table and loads companies into it, each with the
+// years it is on the map: its latest statement's and pastYears'. Then it recreates the past
+// names and seats (RecreateCompanyYears). The secondary indexes are dropped during the load
+// and rebuilt after, which is faster than updating them row by row, and emptying the table
+// frees its space at once. While it loads, the web app's search and company details, which
+// read the table, find nothing.
+func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Company, pastYears []CompanyYear) error {
+	if err := setMapYears(companies, pastYears); err != nil {
+		return err
+	}
 	fmt.Printf("    database size before: %s\n", databaseSize(ctx, repo.companiesDB))
 	err := repo.withoutCompanyIndexes(ctx, func() error {
 		if _, err := repo.companiesDB.ExecContext(ctx, "TRUNCATE "+repo.companiesTable); err != nil {
@@ -143,7 +189,33 @@ func (repo *Repository) RecreateCompanies(ctx context.Context, companies []Compa
 	if _, err := repo.companiesDB.ExecContext(ctx, "ANALYZE "+repo.companiesTable); err != nil {
 		return fmt.Errorf("analyze %s: %w", repo.companiesTable, err)
 	}
-	fmt.Printf("    database size after: %s\n", databaseSize(ctx, repo.companiesDB))
+	return repo.RecreateCompanyYears(ctx, pastYears)
+}
+
+// setMapYears sets each company's MapYears.
+func setMapYears(companies []Company, pastYears []CompanyYear) error {
+	companyIndex := make(map[int32]int, len(companies))
+	for i, company := range companies {
+		companyIndex[company.CUI] = i
+		companies[i].MapYears = 0
+	}
+	addYear := func(cui int32, year int16) error {
+		if YearBit(year) == 0 {
+			return fmt.Errorf("company %d: the years on the map run from %d to %d, not %d", cui, FirstMapYear, FirstMapYear+14, year)
+		}
+		companies[companyIndex[cui]].MapYears |= YearBit(year)
+		return nil
+	}
+	for _, company := range companies {
+		if err := addYear(company.CUI, company.FinancialYear); err != nil {
+			return err
+		}
+	}
+	for _, pastYear := range pastYears {
+		if err := addYear(pastYear.CUI, pastYear.Year); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
