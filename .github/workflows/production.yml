@@ -1,7 +1,7 @@
 # Runs on every push to main (a merged pull request): tests the code, applies the migrations
-# of the three Neon projects (the map, the companies, and the consumer that asks ANAF),
+# of the Neon projects (the map, the companies, and the three consumer shards that ask ANAF),
 # refreshes the map's and the companies' Data API schema caches, then applies neon/neon.ts,
-# companies/neon.ts and consumer/neon.ts. Vercel builds the web app from the same push and puts it live only
+# companies/neon.ts and consumer/neon.ts (the last to every shard). Vercel builds the web app from the same push and puts it live only
 # after the "test" and "production" jobs pass (Vercel Deployment Checks).
 # Migrations are applied only here, by backend/cmd/migrate, from each project's migrations
 # folder; one applied by hand must also be recorded in its migrations.applied. Data reloads
@@ -29,9 +29,7 @@ env:
   # The companies project "Business Map Companies" (companies/)
   COMPANIES_PROJECT_ID: green-hat-91127838
   COMPANIES_BRANCH_ID: br-falling-truth-bgymai66 # its production branch
-  # The consumer project "Business Map ANAF" (consumer/)
-  CONSUMER_PROJECT_ID: orange-violet-76018258
-  CONSUMER_BRANCH_ID: br-autumn-thunder-bgx3hom9 # its production branch
+  # The consumer shards "Business Map ANAF" (consumer/) are listed in the consumer job.
 
 defaults:
   run:
@@ -110,21 +108,12 @@ jobs:
           }
           database_url NEON_DATABASE_URL "$NEON_PROJECT_ID" "$NEON_BRANCH_ID"
           database_url COMPANIES_DATABASE_URL "$COMPANIES_PROJECT_ID" "$COMPANIES_BRANCH_ID"
-          database_url CONSUMER_DATABASE_URL "$CONSUMER_PROJECT_ID" "$CONSUMER_BRANCH_ID" \
-            || echo "::warning::No URL for the consumer project; its migrations are skipped"
 
       - name: Apply the companies project's migrations
         run: DATABASE_URL="$COMPANIES_DATABASE_URL" "$RUNNER_TEMP/migrate" companies/migrations
 
       - name: Apply the map project's migrations
         run: DATABASE_URL="$NEON_DATABASE_URL" "$RUNNER_TEMP/migrate" neon/migrations
-
-      # The Free plan suspends the consumer project for the rest of the month once it goes over
-      # its data transfer, so its steps never hold back the map and the web app: a failure shows
-      # as a warning on the run.
-      - name: Apply the consumer project's migrations
-        continue-on-error: true
-        run: DATABASE_URL="$CONSUMER_DATABASE_URL" "$RUNNER_TEMP/migrate" consumer/migrations
 
       - name: Refresh the Data API schema caches
         env:
@@ -157,7 +146,6 @@ jobs:
           cache-dependency-path: |
             neon/package-lock.json
             companies/package-lock.json
-            consumer/package-lock.json
 
       - run: npm ci
 
@@ -181,14 +169,67 @@ jobs:
           npx --yes neon@9.6.3 config plan --project-id "$COMPANIES_PROJECT_ID" --branch "$COMPANIES_BRANCH_ID"
           npx --yes neon@9.6.3 deploy --project-id "$COMPANIES_PROJECT_ID" --branch "$COMPANIES_BRANCH_ID" --no-env-pull
 
-      # The ask-anaf function and its schedule (every 15 minutes). Non-blocking, as the
-      # consumer's migrations are.
+
+  # The consumer shards: the same migrations and consumer/neon.ts on each, a company's shard
+  # being cui % 3 (shard 1 for 0). The Free plan suspends a project for the rest of the month
+  # once it goes over its data transfer, so a shard never holds back the others, the map or the
+  # web app: a failure shows as a warning on the run.
+  consumer:
+    needs: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            project_id: orange-violet-76018258 # "Business Map ANAF"
+            branch_id: br-autumn-thunder-bgx3hom9 # its production branch
+          - shard: 2
+            project_id: soft-forest-97055659 # "Business Map ANAF 2"
+            branch_id: br-lingering-rain-bg3wb84d # its production branch
+          - shard: 3
+            project_id: round-recipe-21393116 # "Business Map ANAF 3"
+            branch_id: br-noisy-snow-bhtzaopf # its production branch
+    name: consumer shard ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build the migration runner
+        working-directory: backend
+        run: go build -o "$RUNNER_TEMP/migrate" ./cmd/migrate
+
+      - name: Apply the migrations
+        continue-on-error: true
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          url=$(curl -fsS --retry 3 -H "Authorization: Bearer $NEON_API_KEY" \
+            "$NEON_API/projects/${{ matrix.project_id }}/connection_uri?branch_id=${{ matrix.branch_id }}&database_name=$NEON_DATABASE&role_name=neondb_owner&pooled=false" \
+            | jq -er .uri)
+          echo "::add-mask::$(sed -E 's#^[^:]+://[^:]+:([^@]+)@.*#\1#' <<< "$url")"
+          echo "::add-mask::$url"
+          DATABASE_URL="$url" "$RUNNER_TEMP/migrate" consumer/migrations
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: consumer/package-lock.json
+
+      # The ask-anaf function, started by hand (make anaf-ask SHARD=n) with the key ASK_ANAF_KEY.
       - name: Apply consumer/neon.ts
         continue-on-error: true
         working-directory: consumer
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          ASK_ANAF_KEY: ${{ secrets.ASK_ANAF_KEY }}
         run: |
           npm ci
-          npx --yes neon@9.6.3 config plan --project-id "$CONSUMER_PROJECT_ID" --branch "$CONSUMER_BRANCH_ID"
-          npx --yes neon@9.6.3 deploy --project-id "$CONSUMER_PROJECT_ID" --branch "$CONSUMER_BRANCH_ID" --no-env-pull
+          npx --yes neon@9.6.3 config plan --project-id "${{ matrix.project_id }}" --branch "${{ matrix.branch_id }}"
+          npx --yes neon@9.6.3 deploy --project-id "${{ matrix.project_id }}" --branch "${{ matrix.branch_id }}" --no-env-pull

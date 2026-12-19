@@ -1,7 +1,7 @@
-// Package tax_payers reads ANAF's taxpayer answers from the consumer project's database and
-// sets on each company its VAT and fiscal status, current CAEN code, postal code and fiscal
-// domicile. It also returns ANAF's addresses of each company for the geocoder. The consumer
-// project asks ANAF itself (consumer/ask-anaf.ts); Request only queues the companies.
+// Package tax_payers reads ANAF's taxpayer answers from the three consumer projects (shards)
+// and sets on each company its VAT and fiscal status, current CAEN code, postal code and fiscal
+// domicile. It also returns ANAF's addresses of each company for the geocoder. The shards ask
+// ANAF themselves (consumer/ask-anaf.ts); Request only queues each company in its shard.
 package tax_payers
 
 import (
@@ -27,13 +27,15 @@ type Addresses struct {
 	FiscalDomicile *address.Address
 }
 
-// Read sets each company's ANAF fields from the newest answer about it, and returns ANAF's
-// addresses of each company, in the order of companies.
-func Read(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Company) ([]Addresses, error) {
+// Read sets each company's ANAF fields from the newest answer about it, read from every
+// consumer shard in turn, and returns ANAF's addresses of each company, in the order of companies.
+func Read(ctx context.Context, shards []*sqlx.DB, companies []repository.Company) ([]Addresses, error) {
 	readStarted := time.Now()
-	records, err := readRecords(ctx, consumerDB)
-	if err != nil {
-		return nil, fmt.Errorf("read the answers: %w", err)
+	records := map[int32]record{}
+	for i, shard := range shards {
+		if err := readRecords(ctx, shard, records); err != nil {
+			return nil, fmt.Errorf("read the answers of shard %d: %w", i+1, err)
+		}
 	}
 	fmt.Printf("    %d answers about companies, read in %v\n", len(records), time.Since(readStarted).Round(time.Millisecond))
 	missing := 0
@@ -48,61 +50,84 @@ func Read(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Compa
 	return apply(companies, records), nil
 }
 
-// answersQuery reads every answer about each company, as the anaf.taxpayers view does, but
-// without the view's sort to keep the newest: sorting about a million answers needs more
-// temporary disk than the consumer project has. readRecords keeps the newest itself.
-const answersQuery = `
-	select answer.cui, answers.asked_at, answer.taxpayer
-	from anaf.answers answers,
-	  lateral (
-	    select (found->'date_generale'->>'cui')::bigint, found from jsonb_array_elements(answers.body->'found') found
-	    union all
-	    select (not_found #>> '{}')::bigint, null from jsonb_array_elements(answers.body->'notFound') not_found
-	  ) answer(cui, taxpayer)`
+// taxpayersQuery reads the columns of anaf.taxpayers the pipeline uses, nulls as "" and false.
+// A company is dated by ANAF's answer, else by the day it was asked in ANAF's time zone.
+const taxpayersQuery = `
+	select cui, found,
+	  to_char(coalesce(data, (asked_at at time zone 'Europe/Bucharest')::date), 'YYYY-MM-DD') checked_on,
+	  coalesce(adresa, '') adresa, coalesce(stare_inregistrare, '') stare_inregistrare,
+	  coalesce(cod_caen, '') cod_caen, coalesce(forma_de_proprietate, '') forma_de_proprietate,
+	  coalesce(scp_tva, false) scp_tva, coalesce(status_tva_incasare, false) status_tva_incasare,
+	  coalesce(status_inactivi, false) status_inactivi, coalesce(status_ro_e_factura, false) status_ro_e_factura,
+	  coalesce(sdenumire_judet, '') sdenumire_judet, coalesce(sdenumire_localitate, '') sdenumire_localitate,
+	  coalesce(sdenumire_strada, '') sdenumire_strada, coalesce(snumar_strada, '') snumar_strada,
+	  coalesce(scod_postal, '') scod_postal,
+	  coalesce(ddenumire_judet, '') ddenumire_judet, coalesce(ddenumire_localitate, '') ddenumire_localitate,
+	  coalesce(ddenumire_strada, '') ddenumire_strada, coalesce(dnumar_strada, '') dnumar_strada,
+	  coalesce(dcod_postal, '') dcod_postal
+	from anaf.taxpayers`
 
-func readRecords(ctx context.Context, consumerDB *sqlx.DB) (map[int32]record, error) {
-	rows, err := consumerDB.QueryContext(ctx, answersQuery)
+const vatPeriodsQuery = `
+	select cui, to_char(data_inceput_scp_tva, 'YYYY-MM-DD'), coalesce(to_char(data_sfarsit_scp_tva, 'YYYY-MM-DD'), '')
+	from anaf.vat_periods
+	where data_inceput_scp_tva is not null
+	order by cui, position`
+
+// readRecords adds to records the companies of one shard, with their VAT periods.
+func readRecords(ctx context.Context, shard sqlx.QueryerContext, records map[int32]record) error {
+	rows, err := shard.QueryxContext(ctx, taxpayersQuery)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	records := map[int32]record{}
-	newestAskedAt := map[int32]time.Time{}
 	for rows.Next() {
+		var row taxpayerRow
+		if err := rows.StructScan(&row); err != nil {
+			return err
+		}
+		records[int32(row.CUI)] = newRecord(&row)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	periodRows, err := shard.QueryxContext(ctx, vatPeriodsQuery)
+	if err != nil {
+		return err
+	}
+	defer periodRows.Close()
+	for periodRows.Next() {
 		var cui int32
-		var askedAt time.Time
-		var taxpayer []byte
-		if err := rows.Scan(&cui, &askedAt, &taxpayer); err != nil {
-			return nil, err
+		var period repository.DateRange
+		if err := periodRows.Scan(&cui, &period.From, &period.To); err != nil {
+			return err
 		}
-		if previous, seen := newestAskedAt[cui]; seen && !askedAt.After(previous) {
-			continue
-		}
-		newestAskedAt[cui] = askedAt
-		if records[cui], err = rowRecord(taxpayer, askedAt); err != nil {
-			return nil, fmt.Errorf("CUI %d: %w", cui, err)
+		if cuiRecord, ok := records[cui]; ok {
+			cuiRecord.vatPeriods = append(cuiRecord.vatPeriods, period)
+			records[cui] = cuiRecord
 		}
 	}
-	return records, rows.Err()
+	return periodRows.Err()
 }
 
-// Request queues the companies without a recent enough answer for the consumer project, which
-// asks ANAF about 100 of them a request, about one request a second, 13 minutes of every 15.
-func Request(ctx context.Context, consumerDB *sqlx.DB, companies []repository.Company, options Options) error {
-	cuis := requestedCUIs(companies, options.Limit)
+// Request queues, each in its shard, the companies without a recent enough answer. Each shard
+// asks ANAF about 100 of them a request, about one request a second, when started by hand.
+func Request(ctx context.Context, shards []*sqlx.DB, companies []repository.Company, options Options) error {
 	var answeredSince *time.Time
 	if options.MaxAge > 0 {
 		since := time.Now().Add(-options.MaxAge)
 		answeredSince = &since
 	}
-	var queued, waiting int64
-	err := consumerDB.QueryRowContext(ctx,
-		"select anaf.request_taxpayers($1, coalesce($2::timestamptz, '-infinity')), (select count(*) from anaf.queue where tries < 5)",
-		cuis, answeredSince).Scan(&queued, &waiting)
-	if err != nil {
-		return err
+	for i, cuis := range shardCUIs(requestedCUIs(companies, options.Limit), len(shards)) {
+		var queued, waiting int64
+		err := shards[i].QueryRowContext(ctx,
+			"select anaf.request_taxpayers($1, coalesce($2::timestamptz, '-infinity')), (select count(*) from anaf.queue where tries < 5)",
+			cuis, answeredSince).Scan(&queued, &waiting)
+		if err != nil {
+			return fmt.Errorf("shard %d: %w", i+1, err)
+		}
+		fmt.Printf("    shard %d: %d companies queued; %d waiting in all, %s\n", i+1, queued, waiting, askRuns(i+1, waiting))
 	}
-	fmt.Printf("    %d companies queued; %d waiting in all, answered in about %v\n", queued, waiting, answerTime(waiting))
 	return nil
 }
 
@@ -120,8 +145,24 @@ func requestedCUIs(companies []repository.Company, limit int) []int64 {
 	return cuis
 }
 
-// answerTime is how long the consumer takes: 100 companies a request, 1.1 s apart, 13 minutes of every 15.
-func answerTime(companyCount int64) time.Duration {
-	requests := (companyCount + 99) / 100
-	return (time.Duration(requests) * 1100 * time.Millisecond * 15 / 13).Round(time.Second)
+// shardCUIs splits cuis over shardCount shards: a company's shard is cui % shardCount.
+func shardCUIs(cuis []int64, shardCount int) [][]int64 {
+	shards := make([][]int64, shardCount)
+	for _, cui := range cuis {
+		shard := cui % int64(shardCount)
+		shards[shard] = append(shards[shard], cui)
+	}
+	return shards
+}
+
+// askRuns says how many 13-minute runs of make anaf-ask a shard needs for its waiting companies:
+// 100 a request, 1.1 s apart.
+func askRuns(shard int, waiting int64) string {
+	if waiting == 0 {
+		return "nothing to ask"
+	}
+	requests := (waiting + 99) / 100
+	asking := time.Duration(requests) * 1100 * time.Millisecond
+	runs := (asking + 13*time.Minute - 1) / (13 * time.Minute)
+	return fmt.Sprintf("about %v of asking: %d run(s) of make anaf-ask SHARD=%d", asking.Round(time.Second), runs, shard)
 }

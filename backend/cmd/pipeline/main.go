@@ -2,12 +2,12 @@
 //
 //	pipeline import    read the ONRC register, its yearly dumps and ANAF financial statements
 //	                   from FIRST_YEAR on (and, with -anaf, ANAF's taxpayer status from the
-//	                   consumer project), place the companies on the map from their address
+//	                   consumer shards), place the companies on the map from their address
 //	                   in each year and OpenStreetMap, and recreate the companies table (in
 //	                   the companies project) and the web app's filters (in the map project)
 //	pipeline snapshot  rebuild the map snapshot of each year and upload them to storage
 //	pipeline all       import and snapshot in sequence
-//	pipeline anaf      queue the companies for the consumer project, which asks ANAF about them
+//	pipeline anaf      queue each company in its consumer shard, which asks ANAF about it
 //
 // The steps of each command are listed in internal/pipeline. Input and output paths come
 // from the environment (see internal/config).
@@ -51,7 +51,7 @@ commands:
   import     load and place the companies, and recreate the companies table and filters
   snapshot   rebuild the map snapshot of each year and upload them
   all        import and snapshot in sequence
-  anaf       queue the companies for the consumer project, which asks ANAF about them
+  anaf       queue each company in its consumer shard, which asks ANAF about it
 
 run "pipeline <command> -h" for the flags of a command`)
 }
@@ -73,7 +73,7 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	case "import", "all":
 		commandFlags.BoolVar(&pipelineOptions.DryRun, "dry-run", false, "place the companies and report, without writing them")
 		commandFlags.StringVar(&pipelineOptions.GeocodeReportPath, "report", pipelineOptions.GeocodeReportPath, `per-company CSV report, "" for none`)
-		commandFlags.BoolVar(&pipelineOptions.WithANAF, "anaf", false, "also read ANAF's taxpayer status from the consumer project")
+		commandFlags.BoolVar(&pipelineOptions.WithANAF, "anaf", false, "also read ANAF's taxpayer status from the consumer shards")
 	case "anaf":
 		commandFlags.IntVar(&pipelineOptions.Taxpayers.Limit, "anaf-limit", 0, "queue only the first this many companies by CUI, 0 for all")
 		commandFlags.DurationVar(&pipelineOptions.Taxpayers.MaxAge, "anaf-max-age", 0, "queue again the companies answered longer ago, e.g. 720h; 0 keeps every answer")
@@ -85,21 +85,23 @@ func runCommand(ctx context.Context, configuration *config.Config, command strin
 	_ = commandFlags.Parse(commandArgs)
 
 	if command == "anaf" || pipelineOptions.WithANAF {
-		if configuration.ConsumerDatabaseURL == "" {
-			return fmt.Errorf("DATABASE_URL_CONSUMER is not set")
+		for i, consumerURL := range configuration.ConsumerDatabaseURLs {
+			if consumerURL == "" {
+				return fmt.Errorf("DATABASE_URL_CONSUMER_%d is not set", i+1)
+			}
+			consumerDB, err := db.Open(ctx, consumerURL)
+			if err != nil {
+				return fmt.Errorf("consumer shard %d: %w", i+1, err)
+			}
+			defer consumerDB.Close()
+			pipelineOptions.ConsumerDBs = append(pipelineOptions.ConsumerDBs, consumerDB)
 		}
-		consumerDB, err := db.Open(ctx, configuration.ConsumerDatabaseURL)
-		if err != nil {
-			return err
-		}
-		defer consumerDB.Close()
-		pipelineOptions.ConsumerDB = consumerDB
 	}
 	if command == "anaf" {
 		return pipeline.Run(ctx, pipeline.Taxpayers(pipelineOptions)...)
 	}
 	if pipelineOptions.DryRun {
-		// A dry run writes no database and no snapshot; with -anaf it reads the consumer project.
+		// A dry run writes no database and no snapshot; with -anaf it reads the consumer shards.
 		if err := pipeline.Run(ctx, pipeline.Import(nil, pipelineOptions)...); err != nil {
 			return err
 		}

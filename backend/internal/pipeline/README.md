@@ -9,7 +9,7 @@ the web app's filters and a map snapshot (in the map project) for each year from
 | ONRC trade register | `data/raw_data/11_2026/od_firme.csv` (`ONRC_PATH`) | name, legal form, registration, address |
 | ONRC yearly dumps, one per past year | `data/raw_data/onrc/<year>/*cu_sediu*.csv` (`ONRC_DUMPS_DIR`) | address and state at the end of the year |
 | ANAF financial statements | `data/raw_data/financials/*AN<year>.txt` (`FINANCIALS_DIR`) | CAEN code, turnover, net result, employees, each year |
-| ANAF taxpayer service (optional) | its answers, in the consumer Neon project (`DATABASE_URL_CONSUMER`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
+| ANAF taxpayer service (optional) | its answers, in the three consumer Neon projects (`DATABASE_URL_CONSUMER_1` to `_3`) | VAT and fiscal status, current CAEN code, postal code, fiscal domicile, ANAF's addresses |
 | OpenStreetMap extract of Romania | `data/romania-latest.osm.pbf` (`OSM_PATH`) | administrative boundaries, streets, houses, places |
 | Overture Maps places of Romania (optional) | `data/overture_places.csv` (`OVERTURE_PATH`), from `make overture` | the pins of businesses' own listings |
 
@@ -25,12 +25,13 @@ runs steps 1-4, placing every company and writing the report without a database
 (`DATABASE_URL_UNPOOLED` of `neon/.env` and `DATABASE_URL_COMPANIES` are not needed), and `all -dry-run` stops there
 too. `snapshot` needs only the map project.
 
-Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the consumer Neon
-project; the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is the
-producer: it queues the companies of every year without an answer, and returns at once. The consumer
-project asks ANAF about them in the background, nearly four hours for every company (see
-"ANAF consumer project" below). `-anaf-max-age 720h` also queues the companies answered
-more than 30 days ago; `-anaf-limit n` looks only at the first n companies by CUI.
+Step 2 runs only with `-anaf`, and reads ANAF's taxpayer status from the three consumer Neon
+projects (shards); the pipeline never asks ANAF itself. `pipeline anaf` (`make pipeline-anaf`) is
+the producer: it queues each company of every year without an answer in its shard, says how
+many 13-minute runs each shard needs, and returns at once. Each shard asks ANAF when started by
+hand, `make anaf-ask SHARD=n`, about 80 minutes of runs per shard for every company (see "ANAF
+consumer projects" below). `-anaf-max-age 720h` also queues the companies answered more than
+30 days ago; `-anaf-limit n` looks only at the first n companies by CUI.
 
 Without `-anaf`, every company is stored without status (`anaf_flags` 0) and placed by the
 register's address alone, as before the step existed. With it, a company without an answer
@@ -57,7 +58,10 @@ The sources change once a year, so the pipeline recreates everything from them e
 time. The steps never touch the database themselves: `../repository` holds every
 statement, one file per table, on a `sqlx.DB` over the pgx driver. The companies tests
 run on a temporary copy of the table, on a single connection that drops it when it
-closes; they need `DATABASE_URL_COMPANIES`.
+closes; they need `DATABASE_URL_COMPANIES`. The ANAF tests that run `anaf.save_answer` need
+`ANAF_TEST_DATABASE_URL`, a local database migrated with `consumer/migrations`
+(`DATABASE_URL=<url> go run ./cmd/migrate ../consumer/migrations` from `backend/`); they run
+in a transaction that is rolled back.
 
 The pipeline is the only backend. The data lives in two Neon projects, so that each has room
 under the Free plan's 1 GB: the map project (`neon/migrations`) keeps the filter copy,
@@ -94,34 +98,42 @@ before anything is written.
 
 ### 2. Read taxpayer status
 
-`sources/tax_payers/` reads the newest answer about each company from the consumer
-project's `anaf.answers` (`tax_payers.go`), and only what the pipeline uses of it
-(`records.go`). It reads every answer and keeps the newest itself: the `anaf.taxpayers`
-view picks it with a sort of all the answers, which needs more temporary disk than the
-consumer project has. Besides the status, it keeps the ownership (foreign or state capital,
-wholly or partly), which every year takes, and the VAT registration periods, from which
-step 6 sets a past year's VAT on 31 December.
+`sources/tax_payers/` reads, from each shard in turn, the columns it uses of `anaf.taxpayers`
+and the VAT periods of `anaf.vat_periods` (`tax_payers.go`), about 20 of the 58 fields, so a
+full read sends a few hundred MB instead of the 2 GB of JSON the whole answers were.
+`records.go` turns each row into what the pipeline keeps. Besides the status, it keeps the
+ownership (foreign or state capital, wholly or partly), which every year takes, and the VAT
+registration periods, from which step 6 sets a past year's VAT on 31 December.
 
-#### ANAF consumer project
+#### ANAF consumer projects
 
-A separate Neon project asks ANAF's taxpayer service (`PlatitorTvaRest` v9, public,
-without authentication): its tables and functions are in `consumer/migrations/`,
-the Neon Function that asks in `consumer/ask-anaf.ts`.
+Three Neon projects (shards, "Business Map ANAF") ask ANAF's taxpayer service
+(`PlatitorTvaRest` v9, public, without authentication). A company's shard is `cui % 3`
+(`DATABASE_URL_CONSUMER_1` holds `cui % 3 = 0`) and never changes; each shard keeps about
+430,000 companies, about 315 MB, as the Free plan allows 1 GB a project. The shards are
+identical: one `consumer/` folder, its tables and functions in `consumer/migrations/`, the
+Neon Function that asks in `consumer/ask-anaf.ts`, deployed to all three by the Production
+workflow's `consumer` matrix.
 
 - `anaf.request_taxpayers(cuis, answered_since)`, the producer, puts in the queue table
   `anaf.queue` the CUIs with no answer since `answered_since` and not already queued.
-- the `ask-anaf` function, the consumer, run every 15 minutes for up to 13 (`consumer/neon.ts`),
-  asks about 100 queued CUIs per request, at least 1.1 s apart, as ANAF allows one a second.
-  A request that fails, times out, or comes back as anything but ANAF's answer about exactly
-  those CUIs (its firewall answers with an HTML page at times) ends the run; its CUIs are
-  tried again 5 minutes later, and after five tries wait until the next `pipeline anaf`
-  queues them again.
-- `anaf.answers` keeps each answer whole, one row per request, so a later feature needs
-  no new fetch; `anaf.taxpayers` shows the newest answer about each CUI. An answer is
-  deleted once every CUI in it has a newer one: ANAF's answer already dates the VAT
-  periods and the inactive and VAT-on-collection changes, so older answers would only
-  add earlier addresses, names and CAEN codes. All the answers take about 250 MB (2 GB
-  of JSON, compressed by Postgres).
+- the `ask-anaf` function, the consumer, runs only when started by hand: `make anaf-ask SHARD=n`
+  calls it with the key `ASK_ANAF_KEY` (in the root `.env` and the repository's secrets, as
+  Neon has no way to run a function on demand and its URL is public), and waits for its
+  answer. A run asks about 100 queued CUIs per request, at least 1.1 s apart, as ANAF allows
+  one a second, until the queue is empty or 13 minutes pass; run it again until `pipeline
+  anaf` or the run's answer shows nothing waiting. Start one shard at a time: the shards do
+  not know of each other. A request that fails, times out, or comes back as anything but
+  ANAF's answer about exactly those CUIs (its firewall answers with an HTML page at times)
+  ends the run; its CUIs are tried again 5 minutes later, and after five tries wait until
+  the next `pipeline anaf` queues them again.
+- `anaf.save_answer` unpacks each answer in SQL into typed rows: `anaf.taxpayers`, one row
+  per company with a column per field of ANAF's answer (ANAF's names in snake_case, dates as
+  `date`, statuses as `boolean`, an empty string as null), and `anaf.vat_periods`, a row per
+  VAT period. A company ANAF does not know has `found` false. Only the newest answer about a
+  company is kept: ANAF's answer already dates the VAT periods and the inactive and
+  VAT-on-collection changes, so older answers would only add earlier addresses, names and
+  CAEN codes.
 
 From each company's newest answer it sets (`apply.go`):
 
@@ -143,7 +155,7 @@ From each company's newest answer it sets (`apply.go`):
 
 It also gives the geocoder ANAF's seat and, when it differs, the fiscal domicile, parsed
 as register addresses (`../address/anaf.go`): ANAF uses the register's words, and only
-writes the parts of a locality without commas ("Sat X Com. Y"). Phone numbers, IBANs and the rest of the answers stay in the consumer project.
+writes the parts of a locality without commas ("Sat X Com. Y"). Phone numbers, IBANs and the rest of the answers stay in the consumer shards.
 
 ### 3. Load map
 

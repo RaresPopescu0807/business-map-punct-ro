@@ -1,7 +1,8 @@
 // Asks ANAF's taxpayer service about the queued CUIs (anaf.queue, filled by `pipeline anaf`),
 // 100 a request and 1.1 s apart since ANAF allows one a second, and keeps the answers in
-// anaf.answers. Run by the ask-anaf schedule in neon.ts; each run works for up to 13 minutes.
-// A failed batch is asked again 5 minutes later, at most five times (see the migration).
+// anaf.taxpayers. Started by hand, one shard at a time (make anaf-ask SHARD=n); each run works
+// for up to 13 minutes. A failed batch is asked again 5 minutes later, at most five times (see
+// the migrations).
 import pg from "pg";
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
@@ -10,9 +11,9 @@ const workFor = 13 * 60_000; // a function must answer within 15 minutes
 const requestGap = 1_100;
 
 export default async function askAnaf(request: Request): Promise<Response> {
-  // Only Neon's trigger sets this header; the function's URL is public.
-  if (!request.headers.get("x-neon-trigger-invocation-id")) {
-    return Response.json({ error: "not a trigger call" }, { status: 401 });
+  // The function's URL is public: only a caller with the key set in neon.ts may start a run.
+  if (!process.env.ASK_ANAF_KEY || request.headers.get("authorization") !== `Bearer ${process.env.ASK_ANAF_KEY}`) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
   }
   const { rows } = await pool.query("select anaf.take_turn($1) as taken", [Math.ceil(workFor / 1000) + 60]);
   if (!rows[0].taken) {
