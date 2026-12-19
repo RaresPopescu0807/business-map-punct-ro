@@ -15,7 +15,7 @@
 //	                                    per company and year (../repository)
 //	snapshot  7. publish snapshots      each year's locations, written and uploaded (snapshot/)
 //	anaf      1. read companies, 2. queue those without an answer, each in its consumer
-//	          shard, which asks ANAF about them when started by hand (make anaf-ask SHARD=n)
+//	          shard, which asks ANAF about them every hour (about 6 hours for every company)
 package pipeline
 
 import (

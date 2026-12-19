@@ -222,13 +222,14 @@ jobs:
           cache: npm
           cache-dependency-path: consumer/package-lock.json
 
-      # The ask-anaf function, started by hand (make anaf-ask SHARD=n) with the key ASK_ANAF_KEY.
+      # The ask-anaf function and its hourly schedule, at a minute set by the shard.
       - name: Apply consumer/neon.ts
         continue-on-error: true
         working-directory: consumer
         env:
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
           ASK_ANAF_KEY: ${{ secrets.ASK_ANAF_KEY }}
+          ANAF_SHARD: ${{ matrix.shard }}
         run: |
           npm ci
           npx --yes neon@9.6.3 config plan --project-id "${{ matrix.project_id }}" --branch "${{ matrix.branch_id }}"
