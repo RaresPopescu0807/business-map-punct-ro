@@ -9,7 +9,7 @@ import (
 
 // private.company_filters is a compact copy of the columns the web app's filters compare,
 // one row per company and year the map shows, which the filter functions scan instead of
-// public.companies (see supabase/migrations/20261119000001_company_years.sql). The import
+// public.companies (see neon/migrations/20261119000001_company_years.sql). The import
 // recreates it after the companies, and the snapshot of each year is read from it, so the
 // map and the filters show the same companies.
 
@@ -152,7 +152,7 @@ func (repo *Repository) RecreateCompanyFilters(ctx context.Context, companies []
 	if err := exec(`VACUUM (ANALYZE) private.company_filters, private.company_places`); err != nil {
 		return err
 	}
-	fmt.Printf("    database size after: %s\n", repo.databaseSize(ctx))
+	fmt.Printf("    database size after: %s\n", databaseSize(ctx, repo.db))
 	return nil
 }
 

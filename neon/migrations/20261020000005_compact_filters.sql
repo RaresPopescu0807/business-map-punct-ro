@@ -402,16 +402,4 @@ BEGIN
 END;
 $$;
 
--- Supabase's API roles; skipped on a database without them, such as Neon.
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-    GRANT EXECUTE ON FUNCTION public.filter_companies(TEXT, TEXT, SMALLINT, TEXT, TEXT, TEXT, TEXT[], BOOLEAN, BIGINT, BIGINT, INTEGER, INTEGER, BOOLEAN, BOOLEAN)
-        TO anon, authenticated, service_role;
-    GRANT EXECUTE ON FUNCTION public.businesses_at_location(BIGINT, DOUBLE PRECISION, DOUBLE PRECISION, TEXT, TEXT, SMALLINT, TEXT, TEXT, TEXT, TEXT[], BOOLEAN, BIGINT, BIGINT, INTEGER, INTEGER, BOOLEAN, BOOLEAN, INTEGER)
-        TO anon, authenticated, service_role;
-    GRANT EXECUTE ON FUNCTION public.search_companies(TEXT, INT) TO anon, authenticated, service_role;
-  END IF;
-END $$;
-
 NOTIFY pgrst, 'reload schema';

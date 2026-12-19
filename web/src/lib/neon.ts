@@ -1,6 +1,6 @@
 import { createClient, defaultDeriveNeonUrls } from '@neon/neon-js';
 import type { Backend } from './backend';
-import { postgrestBackend, rows } from './postgrest';
+import { postgrestBackend, rows, type PostgrestClient } from './postgrest';
 
 // A token is replaced this long before it expires.
 const TOKEN_REFRESH_MARGIN_MS = 60_000;
@@ -27,21 +27,27 @@ function anonymousTokens(authUrl: string): () => Promise<string> {
   };
 }
 
-// The backend on Neon: the database functions through the Data API, as the anonymous role,
-// and the snapshot in the public snapshots bucket declared in neon/neon.ts.
+// A Data API client of the Neon project at databaseUrl, https://<endpoint>.<region>.aws.neon.tech/<database>,
+// from which the Data API and Neon Auth URLs are derived.
+function dataApi(databaseUrl: string): PostgrestClient {
+  const urls = defaultDeriveNeonUrls(databaseUrl);
+  const neon = createClient({ dataApi: { url: urls.dataApi, getToken: anonymousTokens(urls.auth) } });
+  return {
+    rpc: <T,>(fn: string, args?: object) => rows<T>(neon.rpc(fn, args)),
+    select: <T,>(table: string, columns: string, column: string, value: unknown) =>
+      rows<T>(neon.from(table).select(columns).eq(column, value)),
+  };
+}
+
+// The backend on Neon: the database functions of the map and companies projects through their
+// Data APIs, as the anonymous role, and the snapshot in the public snapshots bucket declared in
+// neon/neon.ts.
 export function createNeonBackend(): Backend {
-  // https://<endpoint>.<region>.aws.neon.tech/<database>; the Data API and Neon Auth URLs are
-  // derived from it.
-  const urls = defaultDeriveNeonUrls(import.meta.env.VITE_NEON_DATABASE_URL);
   // AWS_ENDPOINT_URL_S3 in neon/.env.
   const storageUrl = import.meta.env.VITE_NEON_STORAGE_URL;
-  const neon = createClient({ dataApi: { url: urls.dataApi, getToken: anonymousTokens(urls.auth) } });
   return postgrestBackend(
-    {
-      rpc: <T,>(fn: string, args?: object) => rows<T>(neon.rpc(fn, args)),
-      select: <T,>(table: string, columns: string, column: string, value: unknown) =>
-        rows<T>(neon.from(table).select(columns).eq(column, value)),
-    },
+    dataApi(import.meta.env.VITE_NEON_DATABASE_URL),
+    dataApi(import.meta.env.VITE_NEON_COMPANIES_DATABASE_URL),
     `${storageUrl}/snapshots/snapshot.json.gz`,
   );
 }

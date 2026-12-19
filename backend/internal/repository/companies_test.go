@@ -12,15 +12,15 @@ import (
 // newTestRepository returns a repository on a temporary copy of the companies table: the real
 // table is only read for its definition. The temporary table lives as long as the
 // connection, so the repository has only one, closed when the test ends. It needs
-// DATABASE_URL and skips the test without it.
+// DATABASE_URL_COMPANIES and skips the test without it.
 func newTestRepository(t *testing.T) *Repository {
 	t.Helper()
 	configuration := config.LoadConfig()
-	if configuration.DatabaseURL == "" {
-		t.Skip("DATABASE_URL not set")
+	if configuration.CompaniesDatabaseURL == "" {
+		t.Skip("DATABASE_URL_COMPANIES not set")
 	}
 	ctx := context.Background()
-	database, err := db.Open(ctx, configuration.DatabaseURL)
+	database, err := db.Open(ctx, configuration.CompaniesDatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func newTestRepository(t *testing.T) *Repository {
 	if _, err := database.ExecContext(ctx, `CREATE TEMP TABLE companies_test (LIKE public.companies INCLUDING ALL)`); err != nil {
 		t.Fatal(err)
 	}
-	return &Repository{db: database, companiesTable: "pg_temp.companies_test"}
+	return &Repository{db: database, companiesDB: database, companiesTable: "pg_temp.companies_test"}
 }
 
 func TestCompaniesAgainstDatabase(t *testing.T) {
@@ -54,11 +54,11 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The nullable columns are read back as the zero values they were stored from.
+	// The nullable columns are read back as the zero values they were stored from. The
+	// address parts are not stored.
 	var readBack []Company
-	err := repo.db.SelectContext(ctx, &readBack, `
-		SELECT cui, denumire, nr_reg_com, forma_juridica, judet, localitate, strada, numar_strada,
-		       bloc, scara, etaj, apartament, cod_postal, adresa_completa, an_financiar,
+	err := repo.companiesDB.SelectContext(ctx, &readBack, `
+		SELECT cui, denumire, nr_reg_com, forma_juridica, judet, localitate, adresa_completa, an_financiar,
 		       cifra_afaceri, rezultat_net, numar_salariati, latitude, longitude, geocode_precision,
 		       COALESCE(data_inmatriculare::text, '') AS data_inmatriculare,
 		       COALESCE(caen_code, '') AS caen_code, COALESCE(sector, 0) AS sector,
@@ -73,13 +73,14 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 		storedByCUI[company.CUI] = company
 	}
 	for _, want := range []Company{placedCompany, unplacedCompany} {
+		want.Street, want.StreetNumber, want.PostalCode = "", "", ""
 		if got := storedByCUI[want.CUI]; !reflect.DeepEqual(got, want) {
 			t.Errorf("stored %+v\nwant   %+v", got, want)
 		}
 	}
 
 	var nullCompanies int
-	if err := repo.db.GetContext(ctx, &nullCompanies, `SELECT count(*) FROM pg_temp.companies_test
+	if err := repo.companiesDB.GetContext(ctx, &nullCompanies, `SELECT count(*) FROM pg_temp.companies_test
 		WHERE data_inmatriculare IS NULL AND caen_code IS NULL AND sector IS NULL
 		  AND anaf_flags = 0 AND anaf_verificat_la IS NULL AND domiciliu_fiscal IS NULL`); err != nil || nullCompanies != 1 {
 		t.Errorf("%d companies stored with NULLs, want 1 (%v)", nullCompanies, err)
@@ -90,7 +91,7 @@ func TestCompaniesAgainstDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	var companiesAfterReimport int
-	if err := repo.db.GetContext(ctx, &companiesAfterReimport, `SELECT count(*) FROM pg_temp.companies_test`); err != nil || companiesAfterReimport != 1 {
+	if err := repo.companiesDB.GetContext(ctx, &companiesAfterReimport, `SELECT count(*) FROM pg_temp.companies_test`); err != nil || companiesAfterReimport != 1 {
 		t.Fatalf("%d companies after the second import, %v", companiesAfterReimport, err)
 	}
 }

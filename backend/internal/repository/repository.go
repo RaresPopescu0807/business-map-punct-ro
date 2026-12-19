@@ -1,6 +1,7 @@
-// Package repository is the pipeline's access to the database, with one file per table
-// it uses. The web app reads the database directly from Supabase, through the functions
-// in supabase/migrations, so nothing here serves it.
+// Package repository is the pipeline's access to the databases, with one file per table
+// it uses: the companies project's companies table (companies.go), and the map project's
+// filter copy (company_filters.go). The web app reads them directly, through the functions
+// in companies/migrations and neon/migrations, so nothing here serves it.
 package repository
 
 import (
@@ -10,12 +11,13 @@ import (
 )
 
 type Repository struct {
-	db             *sqlx.DB
-	companiesTable string // table name; tests use a temporary copy
+	db             *sqlx.DB // the map project's database
+	companiesDB    *sqlx.DB // the companies project's database
+	companiesTable string   // table name; tests use a temporary copy
 }
 
-func New(database *sqlx.DB) *Repository {
-	return &Repository{db: database, companiesTable: "public.companies"}
+func New(mapDB, companiesDB *sqlx.DB) *Repository {
+	return &Repository{db: mapDB, companiesDB: companiesDB, companiesTable: "public.companies"}
 }
 
 // inTransaction runs transactionBody in a transaction, committed when it succeeds.
@@ -31,11 +33,11 @@ func (repo *Repository) inTransaction(ctx context.Context, transactionBody func(
 	return transaction.Commit()
 }
 
-// databaseSize returns the human-readable size of the database. The Supabase free tier
-// becomes read-only above 500 MB, so RecreateCompanies prints it before and after.
-func (repo *Repository) databaseSize(ctx context.Context) string {
+// databaseSize returns the human-readable size of database. Neon's Free plan stops writes
+// above 1 GB a project, so the loads print it before and after.
+func databaseSize(ctx context.Context, database *sqlx.DB) string {
 	var prettySize string
-	if err := repo.db.GetContext(ctx, &prettySize, `SELECT pg_size_pretty(pg_database_size(current_database()))`); err != nil {
+	if err := database.GetContext(ctx, &prettySize, `SELECT pg_size_pretty(pg_database_size(current_database()))`); err != nil {
 		return "unknown (" + err.Error() + ")"
 	}
 	return prettySize

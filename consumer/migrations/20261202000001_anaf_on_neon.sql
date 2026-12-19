@@ -1,8 +1,7 @@
 -- ANAF's taxpayer service, asked from the consumer Neon project. The pipeline (the producer)
 -- queues CUIs with anaf.request_taxpayers; the ask-anaf Neon Function (consumer/ask-anaf.ts),
 -- run on a schedule, asks ANAF about 100 of them per request and keeps every answer whole in
--- anaf.answers. Replaces the Supabase project's pgmq queue and pg_cron + http job, which Neon
--- does not offer.
+-- anaf.answers.
 
 create schema anaf;
 

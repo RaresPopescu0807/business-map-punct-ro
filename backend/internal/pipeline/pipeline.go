@@ -9,9 +9,10 @@
 //	                                    indexed by UAT (places/), and Overture's places (overture/)
 //	          4. place companies        each company's address on the map, and its address
 //	                                    in each past year (geocode/)
-//	          5. store companies        recreate the companies table with them (../repository)
-//	          6. store filters          the web app's copy of the filter columns, a row per
-//	                                    company and year (../repository)
+//	          5. store companies        recreate the companies project's companies table
+//	                                    with them (../repository)
+//	          6. store filters          the map project's copy of the filter columns, a row
+//	                                    per company and year (../repository)
 //	snapshot  7. publish snapshots      each year's locations, written and uploaded (snapshot/)
 //	anaf      1. read companies, 2. queue those without an answer for the consumer
 //	          project, which asks ANAF about them (nearly four hours the first time)

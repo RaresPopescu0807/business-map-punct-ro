@@ -10,7 +10,7 @@ import (
 )
 
 // Open connects to the database and checks the connection. Its statements are not cut off
-// by the server's statement_timeout (2 minutes on Supabase): loading the companies and
+// by a server statement_timeout: loading the companies and
 // rebuilding their indexes may take longer, and stopping halfway leaves the table empty.
 func Open(ctx context.Context, databaseURL string) (*sqlx.DB, error) {
 	pgxConfig, err := pgxConnConfig(databaseURL)
@@ -37,7 +37,7 @@ func pgxConnConfig(databaseURL string) (*pgx.ConnConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse db url: %w", err)
 	}
-	// Supabase's Supavisor transaction pooler does not keep prepared statements.
+	// No prepared statements, so a connection through a transaction pooler works too.
 	pgxConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 	return pgxConfig, nil
 }

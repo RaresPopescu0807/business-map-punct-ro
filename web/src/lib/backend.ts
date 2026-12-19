@@ -1,13 +1,12 @@
 import type { LocationsWire } from './locations';
 import type { CaenItem, CompanyDetails, CompanyYear, PlaceResult, SearchResult } from './types';
 import { createNeonBackend } from './neon';
-import { createSupabaseBackend } from './supabase';
 
 // Arguments of the database's filter functions (p_judet, p_caen_code, ...), from filterArgs.
 export type FilterArgs = Record<string, unknown>;
 
 // Everything the web app reads from the backend. The database functions it calls are in
-// supabase/migrations.
+// neon/migrations (the map project) and companies/migrations.
 export interface Backend {
   // Where the latest year's map snapshot is downloaded from (yearSnapshotUrl gives a past year's).
   snapshotUrl: string;
@@ -28,5 +27,4 @@ export interface Backend {
   caenCodes(revision: 2 | 3): Promise<CaenItem[]>;
 }
 
-// VITE_BACKEND: "supabase" (the default) or "neon".
-export const backend: Backend = import.meta.env.VITE_BACKEND === 'neon' ? createNeonBackend() : createSupabaseBackend();
+export const backend: Backend = createNeonBackend();

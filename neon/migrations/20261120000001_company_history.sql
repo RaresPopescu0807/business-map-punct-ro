@@ -36,13 +36,5 @@ AS $$
     ORDER BY f.an;
 $$;
 
--- Supabase's API roles; skipped on a database without them, such as Neon.
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
-    GRANT EXECUTE ON FUNCTION public.company_history(BIGINT) TO anon, authenticated, service_role;
-  END IF;
-END $$;
-
 -- PostgREST reads the functions it serves from its schema cache.
 NOTIFY pgrst, 'reload schema';

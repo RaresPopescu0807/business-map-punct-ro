@@ -6,7 +6,7 @@ export default defineConfig({
     realtime: true,
   },
   auth: true,
-  // The web app calls the database functions through the Data API, as on Supabase.
+  // The web app calls the database functions through the Data API.
   dataApi: true,
   aiGateway: true,
   functions: {

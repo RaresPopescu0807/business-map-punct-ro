@@ -84,7 +84,7 @@ export function employeesPosition(employees: number): number {
 }
 
 /**
- * The filter as arguments of the Supabase functions (filter_companies,
+ * The filter as arguments of the database functions (filter_companies,
  * businesses_at_location), or null when nothing is filtered.
  */
 export function filterArgs(filters: FilterState): Record<string, unknown> | null {
